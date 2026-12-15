@@ -5,6 +5,8 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+from unittest import mock
+import urllib.error
 from datetime import datetime, timezone
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -734,6 +736,367 @@ class CollectTests(unittest.TestCase):
         self.assertEqual(stats_off["projects"]["public_github_count"], 0)
         self.assertEqual(stats_off["projects"]["private_or_local_count"], 5)
         self.assertEqual(stats_off["projects"]["public_repos"], [])
+
+    def test_dsh_v4_nested_events_tokens_dedup_models_tools_and_cwd(self) -> None:
+        rows = [
+            {
+                "type": "session",
+                "version": 4,
+                "id": "dsh-sess-v4-1",
+                "createdAt": 1775000000000,
+                "cwd": "/Users/dev/CANARY_DSH_PRIV",
+            },
+            {
+                "type": "model/selection",
+                "seq": 1,
+                "time": 1775000001000,
+                "data": {"provider": "klarkxy", "model": "klarkxy/deepseek-v4.1-flash"},
+            },
+            {
+                "type": "user/message",
+                "seq": 2,
+                "time": 1775000002000,
+                "data": {
+                    "id": "u-1",
+                    "role": "user",
+                    "content": [{"type": "text", "text": "CANARY_DSH_PROMPT"}],
+                },
+            },
+            # Duplicate user/message id -> must deduplicate turn
+            {
+                "type": "user/message",
+                "seq": 3,
+                "time": 1775000002500,
+                "data": {"id": "u-1", "role": "user", "content": [{"type": "text", "text": "CANARY_DSH_PROMPT"}]},
+            },
+            {
+                "type": "tool/call",
+                "seq": 4,
+                "time": 1775000003000,
+                "data": {
+                    "turn": 1,
+                    "step": 1,
+                    "callId": "call-1",
+                    "name": "read",
+                    "arguments": "{\"path\":\"/Users/dev/CANARY_TOOL_ARG\"}",
+                },
+            },
+            # Duplicate tool/call callId -> must deduplicate
+            {
+                "type": "tool/call",
+                "seq": 5,
+                "time": 1775000003100,
+                "data": {"turn": 1, "step": 1, "callId": "call-1", "name": "read", "arguments": "{}"},
+            },
+            {
+                "type": "tool/call",
+                "seq": 6,
+                "time": 1775000003200,
+                "data": {"turn": 1, "step": 1, "callId": "call-2", "name": "pwsh", "arguments": "echo hi"},
+            },
+            # assistant/message with data.usage (uncached inputTokens)
+            {
+                "type": "assistant/message",
+                "seq": 7,
+                "time": 1775000005000,
+                "data": {
+                    "turn": 1,
+                    "step": 1,
+                    "message": {
+                        "id": "asst-1",
+                        "role": "assistant",
+                        "content": [{"type": "text", "text": "CANARY_DSH_REPLY"}],
+                        "source": {"kind": "llm", "provider": "klarkxy", "model": "klarkxy/deepseek-v4.1-flash"},
+                    },
+                    "usage": {
+                        "inputTokens": 200,
+                        "outputTokens": 50,
+                        "cacheReadTokens": 1000,
+                        "cacheWriteTokens": 20,
+                        "totalTokens": 1270,
+                    },
+                },
+            },
+            # assistant/chunk for same (turn=1, step=1) -> must NOT double-count!
+            {
+                "type": "assistant/chunk",
+                "seq": 8,
+                "time": 1775000005001,
+                "data": {
+                    "turn": 1,
+                    "step": 1,
+                    "chunk": {
+                        "type": "usage",
+                        "usage": {"inputTokens": 999, "outputTokens": 999, "cacheReadTokens": 999},
+                    },
+                },
+            },
+            # second step with usage inside data.message.usage
+            {
+                "type": "assistant/message",
+                "seq": 9,
+                "time": 1775000010000,
+                "data": {
+                    "turn": 1,
+                    "step": 2,
+                    "message": {
+                        "id": "asst-2",
+                        "role": "assistant",
+                        "source": {"model": "klarkxy/swe-2"},
+                        "usage": {"inputTokens": 100, "outputTokens": 30, "cacheReadTokens": 500, "totalTokens": 630},
+                    },
+                },
+            },
+        ]
+        raw_jsonl = "\n".join(json.dumps(r) for r in rows) + "\n"
+        fp = self.home / ".dsh" / "sessions" / "proj-slug" / "dsh-sess-v4-1" / "session.v4.jsonl.zstd"
+        fp.parent.mkdir(parents=True, exist_ok=True)
+        compressed = False
+        try:
+            import compression.zstd as zstd_mod  # type: ignore[import-not-found]
+
+            with zstd_mod.open(fp, mode="wt", encoding="utf-8") as fh:
+                fh.write(raw_jsonl)
+            compressed = True
+        except ImportError:
+            try:
+                import zstandard  # type: ignore[import-not-found]
+
+                fp.write_bytes(zstandard.ZstdCompressor().compress(raw_jsonl.encode("utf-8")))
+                compressed = True
+            except ImportError:
+                pass
+        if not compressed:
+            self.skipTest("Neither compression.zstd nor zstandard available in test environment")
+
+        stats = self._run(year=2026, sources=["dsh"])
+        self.assertEqual(stats["totals"]["sessions"], 1)
+        self.assertEqual(stats["totals"]["user_turns"], 1)
+        self.assertEqual(stats["totals"]["assistant_turns"], 2)
+        self.assertEqual(stats["totals"]["turns"], 3)
+        toks = stats["totals"]["tokens"]
+        self.assertEqual(toks["input"], 300)
+        self.assertEqual(toks["output"], 80)
+        self.assertEqual(toks["cache_read"], 1500)
+        self.assertEqual(toks["cache_write"], 20)
+        self.assertEqual(toks["total"], 1900)
+
+        models = {m["model"]: m for m in stats["models"]["breakdown"]}
+        self.assertEqual(models["klarkxy/deepseek-v4.1-flash"]["tokens"]["total"], 1270)
+        self.assertEqual(models["klarkxy/swe-2"]["tokens"]["total"], 630)
+
+        tools = {t["name"]: t["calls"] for t in stats["tools"]["top_tools"]}
+        self.assertEqual(tools, {"read": 1, "pwsh": 1})
+        self.assertEqual(stats["projects"]["unique_count"], 1)
+
+        serialized = json.dumps(stats)
+        self.assertNotIn("CANARY_", serialized)
+
+    def test_minimax_v2_and_legacy_no_double_counting(self) -> None:
+        mm = self.home / ".minimax"
+        # 1) MiniMax v2 dated session layout
+        v2_dir = mm / "v2" / "sessions" / "2026" / "12" / "10" / "10-00-00-000-session_bXZzX3Yx"
+        _write_json(
+            v2_dir / "manifest.json",
+            {"schemaVersion": 1, "sessionId": "mvs_v2_1", "createdAtMs": 1796896800000, "updatedAtMs": 1796896900000},
+        )
+        _write_jsonl(
+            v2_dir / "messages.jsonl",
+            [
+                {
+                    "message_id": "mm-u1",
+                    "turn_id": "t1",
+                    "message": {
+                        "role": "user",
+                        "content": [{"type": "text", "text": "CANARY_MM_PROMPT"}],
+                        "timestamp": 1796896801000,
+                    },
+                },
+                {
+                    "message_id": "mm-a1",
+                    "turn_id": "t1",
+                    "message": {
+                        "role": "assistant",
+                        "model": "MiniMax-M4",
+                        "content": [
+                            {"type": "toolCall", "id": "tc-1", "name": "bash", "arguments": {"cmd": "CANARY_MM_ARG"}},
+                        ],
+                        "usage": {"input": 100, "output": 40, "cacheRead": 500, "cacheWrite": 10, "totalTokens": 650},
+                        "timestamp": 1796896810000,
+                    },
+                },
+                # Duplicate message_id -> must not double count
+                {
+                    "message_id": "mm-a1",
+                    "turn_id": "t1",
+                    "message": {
+                        "role": "assistant",
+                        "model": "MiniMax-M4",
+                        "usage": {"input": 100, "output": 40, "cacheRead": 500, "cacheWrite": 10, "totalTokens": 650},
+                        "timestamp": 1796896810500,
+                    },
+                },
+                # Matching toolResult for tc-1 (must NOT double count bash) + unlinked tc-2
+                {
+                    "message_id": "mm-tr1",
+                    "turn_id": "t1",
+                    "message": {"role": "toolResult", "toolCallId": "tc-1", "toolName": "bash", "timestamp": 1796896812000},
+                },
+                {
+                    "message_id": "mm-tr2",
+                    "turn_id": "t1",
+                    "message": {"role": "toolResult", "toolCallId": "tc-2", "toolName": "read_file", "timestamp": 1796896813000},
+                },
+            ],
+        )
+        # History-mutation & snapshots inside v2 session MUST be skipped
+        _write_jsonl(
+            v2_dir / ".history-mutation-1" / "messages.jsonl",
+            [{"message_id": "dup", "message": {"role": "assistant", "usage": {"input": 9999, "output": 9999}, "timestamp": 1796896815000}}],
+        )
+        _write_jsonl(
+            v2_dir / "snapshots" / "messages.jsonl",
+            [{"message_id": "dup2", "message": {"role": "assistant", "usage": {"input": 9999, "output": 9999}, "timestamp": 1796896816000}}],
+        )
+
+        # 2) Workspace events.jsonl inside ~/.minimax/sessions/mvs_*/workspace/ MUST be ignored
+        _write_jsonl(
+            mm / "sessions" / "mvs_v2_1" / "workspace" / "keyframes" / "events.jsonl",
+            [
+                {"type": "thread.started", "thread_id": "fake-ws-thread", "timestamp": "2026-12-10T11:00:00Z"},
+                {"type": "turn.completed", "timestamp": "2026-12-10T11:01:00Z", "usage": {"input_tokens": 8888, "output_tokens": 8888}},
+            ],
+        )
+
+        # 3) Direct ~/.minimax/sessions/mvs_* session with messages.jsonl
+        _write_jsonl(
+            mm / "sessions" / "mvs_direct_2" / "messages.jsonl",
+            [
+                {
+                    "message_id": "d-a1",
+                    "message": {
+                        "role": "assistant",
+                        "model": "DeepSeek-Flash",
+                        "usage": {"input": 50, "output": 10, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 60},
+                        "timestamp": 1796897000000,
+                    },
+                }
+            ],
+        )
+
+        # 4) Genuine legacy ~/.minimax/sessions/<id>/events.jsonl (input_includes_cache=True)
+        _write_jsonl(
+            mm / "sessions" / "leg-1" / "events.jsonl",
+            [
+                {"type": "thread.started", "thread_id": "leg-1", "timestamp": "2026-11-01T10:00:00Z"},
+                {"type": "turn.started", "timestamp": "2026-11-01T10:00:05Z"},
+                {
+                    "type": "turn.completed",
+                    "timestamp": "2026-11-01T10:01:00Z",
+                    "usage": {"input_tokens": 200, "cached_input_tokens": 120, "output_tokens": 30},
+                },
+            ],
+        )
+
+        # 5) Legacy sqlite.db + v2 runtime-state.sqlite (workspace mapping + migration dedup)
+        v2_db = mm / "v2" / "sqlite" / "runtime-state.sqlite"
+        v2_db.parent.mkdir(parents=True, exist_ok=True)
+        c_v2 = sqlite3.connect(str(v2_db))
+        c_v2.execute("CREATE TABLE local_runtime_sessions (session_id TEXT, workspace_dir TEXT, project_workspace_dir TEXT)")
+        c_v2.execute("INSERT INTO local_runtime_sessions VALUES ('mvs_v2_1', '/repo/CANARY_MM_WS', NULL)")
+        c_v2.execute("CREATE TABLE local_runtime_legacy_migrations (legacy_session_id TEXT, local_session_id TEXT)")
+        c_v2.execute("INSERT INTO local_runtime_legacy_migrations VALUES ('leg-migrated', 'mvs_v2_1')")
+        c_v2.commit()
+        c_v2.close()
+
+        leg_db = mm / "sqlite.db"
+        c_leg = sqlite3.connect(str(leg_db))
+        c_leg.execute("CREATE TABLE sessions (session_id TEXT, workspace_dir TEXT, effective_model TEXT, created_at INTEGER, updated_at INTEGER)")
+        c_leg.execute("INSERT INTO sessions VALUES ('leg-db-1', '/repo/CANARY_MM_LEG', 'minimax/MiniMax-M2.7', 1793500000000, 1793500100000)")
+        c_leg.execute("INSERT INTO sessions VALUES ('leg-migrated', '/repo/CANARY_MM_WS', 'minimax/MiniMax-M2.7', 1793500000000, 1793500100000)")
+        c_leg.execute("CREATE TABLE session_messages (session_id TEXT, role TEXT, timestamp INTEGER)")
+        c_leg.execute("INSERT INTO session_messages VALUES ('leg-db-1', 'user', 1793500001000), ('leg-db-1', 'assistant', 1793500010000)")
+        c_leg.execute("INSERT INTO session_messages VALUES ('leg-migrated', 'user', 1793500001000)")
+        c_leg.execute("CREATE TABLE token_usage (session_id TEXT, model TEXT, ts INTEGER, input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER, cache_write_tokens INTEGER)")
+        c_leg.execute("INSERT INTO token_usage VALUES ('leg-db-1', 'minimax/MiniMax-M2.7', 1793500010000, 40, 20, 10, 0)")
+        c_leg.execute("INSERT INTO token_usage VALUES ('leg-migrated', 'minimax/MiniMax-M2.7', 1793500010000, 9999, 9999, 0, 0)")
+        c_leg.commit()
+        c_leg.close()
+
+        stats = self._run(year=2026, sources=["minimax"])
+        self.assertEqual(stats["totals"]["sessions"], 4)
+        # Turns: mvs_v2_1 (1u+1a=2) + mvs_direct_2 (1a=1) + leg-1 (1u+1a=2) + leg-db-1 (1u+1a=2) = 7
+        self.assertEqual(stats["totals"]["turns"], 7)
+        toks = stats["totals"]["tokens"]
+        # input: 100 + 50 + (200-120) + 40 = 270
+        # output: 40 + 10 + 30 + 20 = 100
+        # cache_read: 500 + 0 + 120 + 10 = 630
+        # cache_write: 10
+        self.assertEqual(toks["input"], 270)
+        self.assertEqual(toks["output"], 100)
+        self.assertEqual(toks["cache_read"], 630)
+        self.assertEqual(toks["cache_write"], 10)
+        self.assertEqual(toks["total"], 1010)
+
+        tools = {t["name"]: t["calls"] for t in stats["tools"]["top_tools"]}
+        self.assertEqual(tools, {"bash": 1, "read_file": 1})
+        self.assertEqual(stats["projects"]["unique_count"], 2)
+        self.assertNotIn("CANARY_", json.dumps(stats))
+
+    def test_public_github_retry_on_timeout_and_fail_closed(self) -> None:
+        self.assertGreaterEqual(collect.GITHUB_VERIFY_TIMEOUT_SECONDS, 6.0)
+
+        attempts: dict[str, int] = {}
+
+        def flaky_fetch(method: str, url: str, timeout: float) -> tuple[int, str, bytes]:
+            key = f"{method}:{url}"
+            attempts[key] = attempts.get(key, 0) + 1
+            n = attempts[key]
+            if method == "HEAD":
+                if url.endswith("/org/flaky-public"):
+                    if n <= 2:
+                        raise TimeoutError("timed out")
+                    return (200, url, b"")
+                if url.endswith("/org/always-timeout"):
+                    raise TimeoutError("still timed out")
+                if url.endswith("/org/transient-urlerr"):
+                    if n == 1:
+                        raise urllib.error.URLError("temporary reset")
+                    return (200, url, b"")
+                if url.endswith("/org/private-404"):
+                    raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)  # type: ignore[arg-type]
+                if url.endswith("/org/forbidden-403"):
+                    return (403, url, b"")
+                if url.endswith("/org/login-gated"):
+                    return (200, "https://github.com/login", b"")
+            if method == "GET":
+                return (403, url, b"rate limited")
+            return (404, url, b"")
+
+        from collections import Counter
+
+        counts = Counter(
+            {
+                "org/flaky-public": 5,
+                "org/always-timeout": 4,
+                "org/transient-urlerr": 3,
+                "org/private-404": 2,
+                "org/forbidden-403": 2,
+                "org/login-gated": 1,
+            }
+        )
+        with mock.patch("collect.time.sleep", return_value=None):
+            verified = collect.verify_public_github_repos(counts, offline=False, http_fetch=flaky_fetch)
+
+        self.assertEqual(set(verified.keys()), {"org/flaky-public", "org/transient-urlerr"})
+        # Retried up to 2 times (3 attempts total) on timeouts
+        self.assertEqual(attempts["HEAD:https://github.com/org/flaky-public"], 3)
+        self.assertEqual(attempts["HEAD:https://github.com/org/always-timeout"], 3)
+        self.assertEqual(attempts["HEAD:https://github.com/org/transient-urlerr"], 2)
+        # Immediately fail-closed without retrying on 404, 403, or /login redirect
+        self.assertEqual(attempts["HEAD:https://github.com/org/private-404"], 1)
+        self.assertEqual(attempts["HEAD:https://github.com/org/forbidden-403"], 1)
+        self.assertEqual(attempts["HEAD:https://github.com/org/login-gated"], 1)
 
 
 if __name__ == "__main__":

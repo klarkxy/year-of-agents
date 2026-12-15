@@ -1,15 +1,15 @@
 ---
 name: year-of-agents
 description: >-
-  Zero-install data-collection skill for building an interactive AI coding Year-in-Review webpage
-  from local harness session metadata (no chat content). Read this root SKILL.md directly from
-  GitHub, run the standalone collector script, load sub-skills only when needed, and handle all
-  webpage design and storytelling in your own style.
+  Zero-install data-collection and creative Year-in-Review skill for local AI coding agents
+  (metadata only, zero chat content). Read this root SKILL.md directly from GitHub, run the
+  standalone collector script, load modular sub-skills on demand, and craft a playful, original
+  interactive webpage in your own style.
 ---
 
 # Year of Agents
 
-Zero-install local telemetry collection for AI coding Year-in-Review webpages. This repo provides the **data collection pipeline and privacy boundaries**; everything about visual design, storytelling, and interactivity is **100% up to you**.
+Zero-install local telemetry collection for AI coding Year-in-Review webpages. This repo handles the **messy multi-harness data collection and privacy boundaries** and offers **optional creative fuel** — without ever locking you into fixed HTML/CSS templates.
 
 Repo base:
 - Repo: `https://github.com/klarkxy/year-of-agents`
@@ -38,22 +38,23 @@ Common flags:
 
 **Read ONLY the generated `year-of-agents-stats.json`.** Never load raw `.jsonl`, `.json`, or `.db` session logs into your context window.
 
-## 2. Read Sub-Skills Only If Needed
+## 2. Sub-Skills (Progressive Disclosure)
 
-Do not load everything upfront. Fetch a sub-skill from `skills/` only when your situation calls for it:
+Fetch sub-skills from `https://raw.githubusercontent.com/klarkxy/year-of-agents/main/<path>`:
 
-| Situation | Sub-skill to read |
-| --- | --- |
-| No Python 3.9+, need exact OS paths / SQLite-lock / token-dedup rules, or want to safely probe an unlisted local harness | `skills/harness-adapters/SKILL.md` |
-| Building a custom collector or auditing the fail-closed privacy & public GitHub OSS rules | `skills/public-oss-privacy/SKILL.md` |
-| Adding an optional "Make Your Own" copy-prompt link & poster attribution pointing back to this repo | `skills/viral-share/SKILL.md` |
+**Recommended before designing the page:**
+- `skills/creative-craft/SKILL.md` — anti-boring guardrails, 18 wildly distinct visual motifs (no fixed CSS templates!), human-scale storytelling alchemy, interactive toy mechanics, and offscreen `<canvas>` PNG poster recipe.
+- `skills/viral-share/SKILL.md` — subtle, in-theme zero-install "Build Your Own" copy-prompt CTA & poster attribution pointing back to this repo.
 
-Raw URL pattern: `https://raw.githubusercontent.com/klarkxy/year-of-agents/main/<path>`.
+**Load only if needed for data collection:**
+- `skills/harness-adapters/SKILL.md` — 25 harness OS paths, locked-SQLite/Zstd rules, token dedup, and key-only safe probing for unlisted harnesses.
+- `skills/public-oss-privacy/SKILL.md` — exact fail-closed privacy & unauthenticated public GitHub OSS verification rules.
 
-## 3. Build the Webpage (Your Canvas)
+## 3. Build the Webpage (Your Canvas — Not an Audit Report!)
 
-Once you have `year-of-agents-stats.json`, the creative side is completely yours — pick whatever aesthetic, layout, motion, narrative, and language fit best. Only keep these three boundaries:
+Once you have `year-of-agents-stats.json`, the visual world and code are **100% yours**. Keep these guardrails in mind so the result feels like a delight, not a sterile spreadsheet:
 
-1. **Honest numbers:** Use only real values from `year-of-agents-stats.json`. Skip or adapt `null`/missing fields honestly instead of fabricating metrics, and note the actual `meta.coverage` date range and discovered harnesses.
-2. **Privacy intact:** Public GitHub OSS repos in `projects.public_repos` are public information and safe to showcase and link. Keep all private/local projects strictly anonymous (counts and distribution buckets only) and never emit local paths, secrets, or chat text.
-3. **Self-contained output:** Deliver a single HTML file that opens directly in a browser (no build step or backend), delete your temporary script and `year-of-agents-stats.json` afterward, and open the page for the user if possible.
+1. **Honest numbers, never a dry audit page:** Use only real values from `year-of-agents-stats.json` (skip `null`s gracefully). **Never** make "Methodology / Caveats / Scanned Tools Table" a main chapter or ending — tuck coverage dates and data notes into a tiny collapsible footer drawer or info modal.
+2. **Privacy intact:** Public GitHub OSS repos in `projects.public_repos` are public information and great to showcase and link. Keep private/local projects strictly anonymous (counts and distribution buckets only) and never emit local paths, secrets, or chat text.
+3. **Make it alive and shareable:** Commit to **one bold, original aesthetic** (avoid repeating flat dark-gray bar charts section after section), translate big numbers into human-scale stories, award a data-backed **Year Title / Developer Archetype**, include at least two playful interactions beyond hover tooltips, and finish with a downloadable `<canvas>` PNG summary poster + subtle zero-install remix block.
+4. **Self-contained delivery:** Output a single HTML file that opens directly in any browser (no build step or backend), delete your temporary script and `year-of-agents-stats.json` afterward, and open the page for the user if possible.

@@ -1,12 +1,12 @@
 # year-of-agents
 
-A **zero-install** data-collection skill repository for turning local AI coding-agent **session metadata** into a dynamic Year-in-Review webpage — without ever reading a single line of conversation content.
+A **zero-install** data-collection and creative Year-in-Review skill repository for local AI coding agents — turning your local **session metadata** into a dynamic, playful interactive webpage without ever reading a single line of conversation content.
 
-No plugin or skill installation is required. Point any coding agent directly at this GitHub repo's root [`SKILL.md`](SKILL.md), let it run the standalone metadata collector, load sub-skills only if needed, and leave **100% of the webpage design and storytelling to the agent itself**.
+No plugin or skill installation is required. Point any coding agent directly at this GitHub repo's root [`SKILL.md`](SKILL.md), let it run the standalone metadata collector, load modular sub-skills on demand, and leave **the visual design and code 100% to the agent itself**.
 
 ## Zero-Install Quick Start
 
-Copy and paste one sentence into **any** coding agent (Claude Code, Codex, Cursor, Antigravity, Gemini CLI, OpenCode, Windsurf, Cline, etc.):
+Copy and paste one sentence into **any** coding agent (Claude Code, Codex, Cursor, Antigravity, Gemini CLI, OpenCode, Windsurf, Cline, MiniMax Code, etc.):
 
 ### English
 
@@ -27,16 +27,17 @@ year-of-agents/
 ├── SKILL.md                             # Entry router (read directly from GitHub)
 ├── scripts/
 │   └── collect.py                       # Standalone zero-dep Python 3.9+ metadata collector
-├── skills/                              # Read on demand only when needed
+├── skills/                              # Modular sub-skills loaded on demand
+│   ├── creative-craft/SKILL.md          # Anti-boring guardrails, 18 visual motifs, interactive toy recipes (no rigid CSS!)
+│   ├── viral-share/SKILL.md             # In-theme zero-install "Build Your Own" copy-prompt CTA & poster mark
 │   ├── harness-adapters/SKILL.md        # 25 harness paths, locked-SQLite/Zstd & token-dedup rules, safe key-only probing
-│   ├── public-oss-privacy/SKILL.md      # Strict metadata boundary & fail-closed public GitHub OSS verification
-│   └── viral-share/SKILL.md             # Optional zero-install "Make Your Own" copy-prompt CTA & poster mark
+│   └── public-oss-privacy/SKILL.md      # Strict metadata boundary & fail-closed public GitHub OSS verification
 └── tests/
     └── test_collect.py                  # Unit test suite (stdlib unittest, mocked HTTP)
 ```
 
 - **We handle the messy deterministic data work:** cross-OS paths across 25 harnesses, WAL-locked SQLite temp copies, cross-provider token deduplication, Zstd graceful degradation, and fail-closed privacy filtering.
-- **Your agent owns 100% of the creativity:** no rigid HTML templates or canned aesthetics. Different agents produce wildly different interactive webpages from the same clean `year-of-agents-stats.json`.
+- **High taste floor, uncapped creative ceiling:** `skills/creative-craft/SKILL.md` prevents dry BI-audit dashboards by offering 18 wildly distinct visual motifs and playful interaction recipes — with **zero forced HTML/CSS templates**, so every model invents its own signature edition.
 
 ## Privacy Guarantees
 

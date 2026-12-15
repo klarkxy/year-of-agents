@@ -1,51 +1,59 @@
 ---
 name: agent-wrapped
 description: >-
-  Generate a dynamic, interactive Year-in-Review ("Wrapped") webpage from local AI coding agent
-  session metadata across Claude Code, Codex, Cursor, Antigravity, OpenCode, Gemini CLI, Copilot,
-  Cline, Kimi, Grok, Devin, DSH, and more. Strictly metadata-only: never reads chat content, code,
-  secrets, paths, or private project names (only verified public GitHub OSS repos may be shown).
-  Use when the user asks for an AI coding wrapped, year in review, 年度回顾, 年度报告, or a visual
-  recap of their local coding agents.
+  Zero-install data-collection skill for building an interactive AI coding Year-in-Review webpage
+  from local harness session metadata (no chat content). Read this root SKILL.md directly from
+  GitHub, run the standalone collector script, load sub-skills only when needed, and handle all
+  webpage design and storytelling in your own style.
 ---
 
 # Agent Wrapped
 
-Turn the user's local coding-agent telemetry into an unforgettable, single-file interactive Year-in-Review webpage — without ever touching a single line of conversation content.
+Zero-install local telemetry collection for AI coding Year-in-Review webpages. This repo provides the **data collection pipeline and privacy boundaries**; everything about visual design, storytelling, and interactivity is **100% up to you**.
 
-## 1. Collect Metadata (Read-Only, Zero Content)
+Repo base (replace `<owner>` if forked):
+- Repo: `https://github.com/<owner>/agent-wrapped`
+- Raw base: `https://raw.githubusercontent.com/<owner>/agent-wrapped/main`
 
-Run the bundled zero-dependency collector script from this skill's directory (Python 3.9+ stdlib only):
+## 1. Collect Local Metadata (Fast Path)
+
+If Python 3.9+ is available, download and run the standalone zero-dependency collector script into a temporary location — no installation or clone required:
 
 ```bash
-python scripts/collect.py --year 2026 --output wrapped-stats.json --pretty
+# macOS / Linux
+curl -fsSL https://raw.githubusercontent.com/<owner>/agent-wrapped/main/scripts/collect.py -o /tmp/agent-wrapped-collect.py
+python3 /tmp/agent-wrapped-collect.py --year 2026 --output /tmp/wrapped-stats.json --pretty
 ```
 
-- Swap `--year 2026` for whichever year the user asks for (default: current local year; pass `--year all` for full history).
-- Pass `--offline` if the user wants zero outbound requests (all projects stay anonymous). By default, `collect.py` performs an unauthenticated, fail-closed check against `github.com` and exposes ONLY verified public open-source GitHub repos (`projects.public_repos`); private, company, and local-only projects remain strictly hidden.
-- Pass `--sources <id1,id2>` only if the user explicitly wants specific harnesses (or wants to include `magpie_gateway` proxy logs).
-- **Read ONLY the generated `wrapped-stats.json`.** Never read raw `.jsonl`, `.json`, or `.db` session logs into your context window, and never inspect or display conversation text, prompts, replies, code snippets, tool arguments/outputs, secrets, file paths, or private/local project names.
-- If the user has an extra harness that `collect.py` does not recognize yet, see `references/adapters.md` for the key-only safe probing rule before writing any ad-hoc parser.
+```powershell
+# Windows (PowerShell)
+Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/<owner>/agent-wrapped/main/scripts/collect.py -OutFile "$env:TEMP\agent-wrapped-collect.py"
+python "$env:TEMP\agent-wrapped-collect.py" --year 2026 --output "$env:TEMP\wrapped-stats.json" --pretty
+```
 
-## 2. Build the Dynamic Webpage (Go Wild)
+Common flags:
+- `--year YYYY|all` — local calendar year (default: current local year) or `all` for full history.
+- `--offline` — zero outbound requests (keeps all projects anonymous). By default, `collect.py` performs a strictly unauthenticated fail-closed check against `github.com` so verified public open-source repos appear in `projects.public_repos` while private/local projects stay hidden.
+- `--sources id1,id2` — restrict to specific harness IDs (or opt in to `magpie_gateway`, skipped by default to prevent double-counting).
 
-Now the creative direction is all yours. Using ONLY the real numbers in `wrapped-stats.json`, craft a **single self-contained HTML file** (e.g. `agent-wrapped-2026.html`) that opens directly in any browser with zero build steps and zero backend:
+**Read ONLY the generated `wrapped-stats.json`.** Never load raw `.jsonl`, `.json`, or `.db` session logs into your context window.
 
-- **Be honest with the data.** Different harnesses log different fields. If a field is `null` or missing (such as tokens, cost, or models for binary-only harnesses), skip or gracefully adapt that beat — never fabricate numbers. Clearly note the actual `meta.coverage` date range and discovered harnesses.
-- **Keep privacy airtight while celebrating open source.** Feel free to highlight and link verified public GitHub OSS projects from `projects.public_repos` (they are public information and great to showcase!), and use only anonymized counts/concentration stats for private or local projects — never invent or leak raw folder names or paths.
-- **Language.** Write the webpage copy in **English** by default for crisp editorial/Wrapped typography (unless the user explicitly asks for another language).
-- **Skip the boring dashboard.** Avoid generic admin KPI grids and default purple-blue AI gradients. Pick **one bold, cohesive aesthetic** inspired by the user's actual habits — editorial scrollytelling magazine, retro CRT telemetry terminal, thermal print receipt, interactive 3D/2D starfield constellation, arcade/pixel recap, Swiss brutalist poster, or something wholly your own.
-- **Tell a story with motion and play.** Use chaptered pacing (scroll-driven scenes or swipeable story deck), responsive native CSS/SVG/Canvas visuals, interactive tooltips/explorers, and subtle micro-easter-eggs. Mine the sharpest contrasts from `stats.json`:
-  - Overall scale (`totals`: sessions, turns, active days, duration, tokens, `cache_hit_ratio`, `estimated_api_usd`)
-  - Rhythm & rituals (`temporal`: 24h clock, daily heatmap, streaks, `peak_day`, `latest_night_hour`, `marathon_sessions`)
-  - Arsenal & evolution (`harnesses`, `models` monthly migration, `tools.top_tools` names only)
-  - Surprising outliers (`fun_outliers`) and a playful custom **Developer Archetype / Year Title**
-- **Finish with a shareable poster + "Make Yours" viral CTA.**
-  - Include a dedicated summary card/poster at the end that looks great in screenshots or exports cleanly as PNG via `<canvas>` (zero external servers), with a minimal, tasteful footer mark (`agent-wrapped · github.com/<owner>/agent-wrapped`) so exported images carry the trail organically.
-  - Pair the finale with an in-theme **"Build Your Own Wrapped"** block featuring a **one-click "Copy Prompt" button** (with `"Copied!"` feedback), a copyable `npx skills add <owner>/agent-wrapped` snippet, and a link to `https://github.com/<owner>/agent-wrapped`. The copied prompt should read:
-    > `Install and run the agent-wrapped skill from https://github.com/<owner>/agent-wrapped (or run \`npx skills add <owner>/agent-wrapped\`), then generate my interactive 2026 AI Coding Year-in-Review webpage from local session metadata only.`
-  - Style this CTA to blend naturally into your chosen visual theme — sleek and inviting, never a jarring ad banner.
+## 2. Read Sub-Skills Only If Needed
 
-## 3. Wrap Up
+Do not load everything upfront. Fetch a sub-skill from `skills/` only when your situation calls for it:
 
-Remove the temporary `wrapped-stats.json` (unless the user asked to keep it), report the exact HTML file path and which harnesses were included, and open the page in the user's browser if your environment allows.
+| Situation | Sub-skill to read |
+| --- | --- |
+| No Python 3.9+, need exact OS paths / SQLite-lock / token-dedup rules, or want to safely probe an unlisted local harness | `skills/harness-adapters/SKILL.md` |
+| Building a custom collector or auditing the fail-closed privacy & public GitHub OSS rules | `skills/public-oss-privacy/SKILL.md` |
+| Adding an optional "Make Your Own" copy-prompt link & poster attribution pointing back to this repo | `skills/viral-share/SKILL.md` |
+
+Raw URL pattern: `https://raw.githubusercontent.com/<owner>/agent-wrapped/main/<path>`.
+
+## 3. Build the Webpage (Your Canvas)
+
+Once you have `wrapped-stats.json`, the creative side is completely yours — pick whatever aesthetic, layout, motion, narrative, and language fit best. Only keep these three boundaries:
+
+1. **Honest numbers:** Use only real values from `wrapped-stats.json`. Skip or adapt `null`/missing fields honestly instead of fabricating metrics, and note the actual `meta.coverage` date range and discovered harnesses.
+2. **Privacy intact:** Public GitHub OSS repos in `projects.public_repos` are public information and safe to showcase and link. Keep all private/local projects strictly anonymous (counts and distribution buckets only) and never emit local paths, secrets, or chat text.
+3. **Self-contained output:** Deliver a single HTML file that opens directly in a browser (no build step or backend), delete your temporary script and `wrapped-stats.json` afterward, and open the page for the user if possible.

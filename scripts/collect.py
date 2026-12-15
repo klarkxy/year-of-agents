@@ -355,7 +355,7 @@ def _unauthenticated_http_fetch(method: str, url: str, timeout: float) -> tuple[
         url,
         method=method,
         headers={
-            "User-Agent": f"agent-wrapped/{COLLECTOR_VERSION}",
+            "User-Agent": f"year-of-agents/{COLLECTOR_VERSION}",
             "Accept": "application/vnd.github+json",
         },
     )
@@ -596,7 +596,7 @@ def open_sqlite_copy(db_path: Path, *, prefer_direct_over_bytes: int = 50 * 1024
             if db_size > max_copy_bytes:
                 raise
 
-    with tempfile.TemporaryDirectory(prefix="agent_wrapped_") as tmpdir:
+    with tempfile.TemporaryDirectory(prefix="year_of_agents_") as tmpdir:
         tmp_dir = Path(tmpdir)
         dst_db = tmp_dir / db_path.name
         shutil.copy2(db_path, dst_db)

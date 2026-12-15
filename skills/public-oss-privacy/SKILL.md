@@ -1,14 +1,14 @@
 ---
-name: agent-wrapped-public-oss-privacy
+name: year-of-agents-public-oss-privacy
 description: >-
-  On-demand privacy and fail-closed public GitHub OSS verification rules for agent-wrapped. Load
+  On-demand privacy and fail-closed public GitHub OSS verification rules for year-of-agents. Load
   when writing a custom collector, auditing privacy guarantees, or checking what project metadata
   is safe to surface in a shareable Year-in-Review webpage.
 ---
 
 # Privacy & Fail-Closed Public GitHub OSS Rules
 
-Everything emitted into `wrapped-stats.json` (and the resulting webpage) follows one rule: **public information is welcome to celebrate; private information never leaves raw logs**.
+Everything emitted into `year-of-agents-stats.json` (and the resulting webpage) follows one rule: **public information is welcome to celebrate; private information never leaves raw logs**.
 
 ## 1. Strict Metadata-Only Boundary
 

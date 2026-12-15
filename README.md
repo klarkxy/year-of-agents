@@ -1,4 +1,4 @@
-# agent-wrapped
+# year-of-agents
 
 A **zero-install** data-collection skill repository for turning local AI coding-agent **session metadata** into a dynamic Year-in-Review webpage — without ever reading a single line of conversation content.
 
@@ -11,19 +11,19 @@ Copy and paste one sentence into **any** coding agent (Claude Code, Codex, Curso
 ### English
 
 ```text
-Read https://github.com/<owner>/agent-wrapped (SKILL.md) to collect my local AI coding session metadata (no chat content), then build my interactive 2026 Year-in-Review webpage in your own style.
+Read https://github.com/<owner>/year-of-agents (SKILL.md) to collect my local AI coding session metadata (no chat content), then build my interactive 2026 Year-in-Review webpage in your own style.
 ```
 
 ### 中文
 
 ```text
-读一下 https://github.com/<owner>/agent-wrapped 的 SKILL.md，按里面的方案采集我本机的 AI 编程年度元数据（不读对话正文），然后用你自己的风格给我做一个 2026 年度回顾动态网页。
+读一下 https://github.com/<owner>/year-of-agents 的 SKILL.md，按里面的方案采集我本机的 AI 编程年度元数据（不读对话正文），然后用你自己的风格给我做一个 2026 年度回顾动态网页。
 ```
 
 ## How It Works (Progressive Disclosure)
 
 ```text
-agent-wrapped/
+year-of-agents/
 ├── SKILL.md                             # Entry router (read directly from GitHub)
 ├── scripts/
 │   └── collect.py                       # Standalone zero-dep Python 3.9+ metadata collector
@@ -36,7 +36,7 @@ agent-wrapped/
 ```
 
 - **We handle the messy deterministic data work:** cross-OS paths across 25 harnesses, WAL-locked SQLite temp copies, cross-provider token deduplication, Zstd graceful degradation, and fail-closed privacy filtering.
-- **Your agent owns 100% of the creativity:** no rigid HTML templates or canned aesthetics. Different agents produce wildly different interactive webpages from the same clean `wrapped-stats.json`.
+- **Your agent owns 100% of the creativity:** no rigid HTML templates or canned aesthetics. Different agents produce wildly different interactive webpages from the same clean `year-of-agents-stats.json`.
 
 ## Privacy Guarantees
 
@@ -50,8 +50,8 @@ agent-wrapped/
 You can also run the standalone collector directly without cloning:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/<owner>/agent-wrapped/main/scripts/collect.py -o /tmp/collect.py
-python3 /tmp/collect.py --year 2026 --output wrapped-stats.json --pretty
+curl -fsSL https://raw.githubusercontent.com/<owner>/year-of-agents/main/scripts/collect.py -o /tmp/collect.py
+python3 /tmp/collect.py --year 2026 --output year-of-agents-stats.json --pretty
 ```
 
 | Flag | Description | Default |

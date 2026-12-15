@@ -9,8 +9,8 @@ venv/
 
 # Collected / generated user stats (never commit local stats!)
 stats.json
-*.wrapped.json
-wrapped.html
+year-of-agents*.json
+year-of-agents*.html
 output/
 
 # OS / Editor

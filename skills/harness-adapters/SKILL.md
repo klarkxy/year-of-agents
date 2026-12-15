@@ -1,5 +1,5 @@
 ---
-name: agent-wrapped-harness-adapters
+name: year-of-agents-harness-adapters
 description: >-
   On-demand reference for local coding-agent storage paths across Windows/macOS/Linux, locked
   SQLite WAL handling, Zstd fallbacks, cross-provider token deduplication, and key-only safe

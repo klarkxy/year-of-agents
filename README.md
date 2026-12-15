@@ -11,13 +11,13 @@ Copy and paste one sentence into **any** coding agent (Claude Code, Codex, Curso
 ### English
 
 ```text
-Read https://github.com/<owner>/year-of-agents (SKILL.md) to collect my local AI coding session metadata (no chat content), then build my interactive 2026 Year-in-Review webpage in your own style.
+Read https://github.com/klarkxy/year-of-agents (SKILL.md) to collect my local AI coding session metadata (no chat content), then build my interactive 2026 Year-in-Review webpage in your own style.
 ```
 
 ### 中文
 
 ```text
-读一下 https://github.com/<owner>/year-of-agents 的 SKILL.md，按里面的方案采集我本机的 AI 编程年度元数据（不读对话正文），然后用你自己的风格给我做一个 2026 年度回顾动态网页。
+读一下 https://github.com/klarkxy/year-of-agents 的 SKILL.md，按里面的方案采集我本机的 AI 编程年度元数据（不读对话正文），然后用你自己的风格给我做一个 2026 年度回顾动态网页。
 ```
 
 ## How It Works (Progressive Disclosure)
@@ -50,7 +50,7 @@ year-of-agents/
 You can also run the standalone collector directly without cloning:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/<owner>/year-of-agents/main/scripts/collect.py -o /tmp/collect.py
+curl -fsSL https://raw.githubusercontent.com/klarkxy/year-of-agents/main/scripts/collect.py -o /tmp/collect.py
 python3 /tmp/collect.py --year 2026 --output year-of-agents-stats.json --pretty
 ```
 

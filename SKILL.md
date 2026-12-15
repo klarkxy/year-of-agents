@@ -11,9 +11,9 @@ description: >-
 
 Zero-install local telemetry collection for AI coding Year-in-Review webpages. This repo provides the **data collection pipeline and privacy boundaries**; everything about visual design, storytelling, and interactivity is **100% up to you**.
 
-Repo base (replace `<owner>` if forked):
-- Repo: `https://github.com/<owner>/year-of-agents`
-- Raw base: `https://raw.githubusercontent.com/<owner>/year-of-agents/main`
+Repo base:
+- Repo: `https://github.com/klarkxy/year-of-agents`
+- Raw base: `https://raw.githubusercontent.com/klarkxy/year-of-agents/main`
 
 ## 1. Collect Local Metadata (Fast Path)
 
@@ -21,13 +21,13 @@ If Python 3.9+ is available, download and run the standalone zero-dependency col
 
 ```bash
 # macOS / Linux
-curl -fsSL https://raw.githubusercontent.com/<owner>/year-of-agents/main/scripts/collect.py -o /tmp/year-of-agents-collect.py
+curl -fsSL https://raw.githubusercontent.com/klarkxy/year-of-agents/main/scripts/collect.py -o /tmp/year-of-agents-collect.py
 python3 /tmp/year-of-agents-collect.py --year 2026 --output /tmp/year-of-agents-stats.json --pretty
 ```
 
 ```powershell
 # Windows (PowerShell)
-Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/<owner>/year-of-agents/main/scripts/collect.py -OutFile "$env:TEMP\year-of-agents-collect.py"
+Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/klarkxy/year-of-agents/main/scripts/collect.py -OutFile "$env:TEMP\year-of-agents-collect.py"
 python "$env:TEMP\year-of-agents-collect.py" --year 2026 --output "$env:TEMP\year-of-agents-stats.json" --pretty
 ```
 
@@ -48,7 +48,7 @@ Do not load everything upfront. Fetch a sub-skill from `skills/` only when your 
 | Building a custom collector or auditing the fail-closed privacy & public GitHub OSS rules | `skills/public-oss-privacy/SKILL.md` |
 | Adding an optional "Make Your Own" copy-prompt link & poster attribution pointing back to this repo | `skills/viral-share/SKILL.md` |
 
-Raw URL pattern: `https://raw.githubusercontent.com/<owner>/year-of-agents/main/<path>`.
+Raw URL pattern: `https://raw.githubusercontent.com/klarkxy/year-of-agents/main/<path>`.
 
 ## 3. Build the Webpage (Your Canvas)
 

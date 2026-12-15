@@ -1,0 +1,3876 @@
+#!/usr/bin/env python3
+"""Read-only, privacy-first local coding-agent session metadata collector.
+
+Collects ONLY structural metadata (timestamps, session/turn counts, model names,
+deduplicated token counts, tool names, and one-way hashed project buckets) from
+local AI coding-agent harnesses. Never reads, retains, logs, or emits message
+bodies, prompts, replies, code snippets, tool arguments/outputs, or raw paths.
+"""
+
+from __future__ import annotations
+
+import argparse
+from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta, timezone, tzinfo
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import secrets
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+from typing import Any, Callable, Iterator, Mapping
+import urllib.error
+import urllib.parse
+import urllib.request
+
+SCHEMA_VERSION = "1.0"
+COLLECTOR_VERSION = "0.1.0"
+SESSION_GAP_SECONDS = 3600
+MAX_SINGLE_SPAN_HOURS = 12
+NIGHT_START_HOUR = 21
+NIGHT_END_HOUR = 4
+MORNING_START_HOUR = 5
+MORNING_END_HOUR = 11
+MAX_PUBLIC_VERIFY_CANDIDATES = 50
+MAX_PUBLIC_ENRICH_REPOS = 10
+GITHUB_VERIFY_TIMEOUT_SECONDS = 3.0
+GITHUB_SLUG_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+
+# Public API pricing in USD per 1M tokens:
+# (lowercase substring pattern, input_usd, output_usd, cache_read_usd, cache_write_usd)
+# Ordered from most specific to general.
+PRICING_PER_MILLION: tuple[tuple[str, float, float, float, float], ...] = (
+    # Anthropic Claude
+    ("claude-opus-4-6", 5.00, 25.00, 0.50, 6.25),
+    ("claude-opus-4.6", 5.00, 25.00, 0.50, 6.25),
+    ("claude-opus-4-5", 5.00, 25.00, 0.50, 6.25),
+    ("claude-opus-4.5", 5.00, 25.00, 0.50, 6.25),
+    ("claude-opus-4", 15.00, 75.00, 1.50, 18.75),
+    ("claude-3-opus", 15.00, 75.00, 1.50, 18.75),
+    ("claude-sonnet-4", 3.00, 15.00, 0.30, 3.75),
+    ("claude-3-7-sonnet", 3.00, 15.00, 0.30, 3.75),
+    ("claude-3.7-sonnet", 3.00, 15.00, 0.30, 3.75),
+    ("claude-3-5-sonnet", 3.00, 15.00, 0.30, 3.75),
+    ("claude-3.5-sonnet", 3.00, 15.00, 0.30, 3.75),
+    ("claude-haiku-4-5", 1.00, 5.00, 0.10, 1.25),
+    ("claude-haiku-4.5", 1.00, 5.00, 0.10, 1.25),
+    ("claude-3-5-haiku", 0.80, 4.00, 0.08, 1.00),
+    ("claude-3.5-haiku", 0.80, 4.00, 0.08, 1.00),
+    # OpenAI GPT / Codex / o-series
+    ("gpt-5.4", 2.50, 15.00, 0.25, 0.0),
+    ("gpt-5.3", 1.75, 14.00, 0.175, 0.0),
+    ("gpt-5.2", 1.75, 14.00, 0.175, 0.0),
+    ("gpt-5.1", 1.25, 10.00, 0.125, 0.0),
+    ("gpt-5-mini", 0.25, 2.00, 0.025, 0.0),
+    ("gpt-5-nano", 0.05, 0.40, 0.005, 0.0),
+    ("gpt-5", 1.25, 10.00, 0.125, 0.0),
+    ("gpt-4.1-mini", 0.40, 1.60, 0.10, 0.0),
+    ("gpt-4.1-nano", 0.10, 0.40, 0.025, 0.0),
+    ("gpt-4.1", 2.00, 8.00, 0.50, 0.0),
+    ("gpt-4o-mini", 0.15, 0.60, 0.075, 0.0),
+    ("gpt-4o", 2.50, 10.00, 1.25, 0.0),
+    ("o4-mini", 1.10, 4.40, 0.275, 0.0),
+    ("o3-mini", 1.10, 4.40, 0.275, 0.0),
+    ("o3", 2.00, 8.00, 0.50, 0.0),
+    # Google Gemini
+    ("gemini-3.1-pro", 2.00, 12.00, 0.50, 0.0),
+    ("gemini-3-pro", 2.00, 12.00, 0.50, 0.0),
+    ("gemini-3-flash", 0.30, 2.50, 0.075, 0.0),
+    ("gemini-2.5-pro", 1.25, 10.00, 0.3125, 0.0),
+    ("gemini-2.5-flash", 0.30, 2.50, 0.075, 0.0),
+    ("gemini-2.0-flash", 0.10, 0.40, 0.025, 0.0),
+    # DeepSeek
+    ("deepseek-reasoner", 0.55, 2.19, 0.14, 0.0),
+    ("deepseek-r1", 0.55, 2.19, 0.14, 0.0),
+    ("deepseek-chat", 0.27, 1.10, 0.07, 0.0),
+    ("deepseek-v3", 0.27, 1.10, 0.07, 0.0),
+    # Kimi / Moonshot
+    ("kimi-for-coding", 0.60, 2.50, 0.15, 0.0),
+    ("kimi-k2", 0.60, 2.50, 0.15, 0.0),
+    # xAI Grok
+    ("grok-code-fast", 0.20, 1.50, 0.05, 0.0),
+    ("grok-4-fast", 0.20, 1.50, 0.05, 0.0),
+    ("grok-4", 3.00, 15.00, 0.75, 0.0),
+    ("grok-3-mini", 0.30, 0.50, 0.075, 0.0),
+    ("grok-3", 3.00, 15.00, 0.75, 0.0),
+    # MiniMax
+    ("minimax-m2", 0.30, 1.20, 0.03, 0.0),
+    ("minimax-m1", 0.40, 2.20, 0.04, 0.0),
+    # Zhipu GLM
+    ("glm-5", 0.60, 2.20, 0.11, 0.0),
+    ("glm-4.7", 0.60, 2.20, 0.11, 0.0),
+    ("glm-4.6", 0.60, 2.20, 0.11, 0.0),
+    ("glm-4.5", 0.60, 2.20, 0.11, 0.0),
+    # Qwen
+    ("qwen3-coder", 0.30, 1.20, 0.08, 0.0),
+)
+
+WEEKDAY_NAMES = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+
+
+# ---------------------------------------------------------------------------
+# Privacy, sanitization, and low-level helpers
+# ---------------------------------------------------------------------------
+
+
+class ProjectHasher:
+    """One-way per-run salted hasher for project/workspace identifiers."""
+
+    def __init__(self, salt: bytes | None = None) -> None:
+        self._salt = salt if salt is not None else secrets.token_bytes(16)
+
+    def hash(self, raw_value: Any) -> str | None:
+        """Return a 16-char one-way hex digest, discarding the raw value."""
+        if not isinstance(raw_value, str):
+            return None
+        cleaned = raw_value.strip()
+        if not cleaned or cleaned in {".", "/", "\\", "unknown", "none", "null"}:
+            return None
+        normalized = os.path.normcase(os.path.normpath(cleaned))
+        digest = hashlib.sha256(self._salt + normalized.encode("utf-8", errors="ignore")).hexdigest()
+        return digest[:16]
+
+
+def sanitize_tool_name(name: Any) -> str | None:
+    """Keep only clean tool identifier strings; reject paths, URLs, or text."""
+    if not isinstance(name, str):
+        return None
+    cleaned = name.strip()
+    if not cleaned or len(cleaned) > 80:
+        return None
+    if any(ch.isspace() for ch in cleaned):
+        return None
+    if "://" in cleaned or "\\" in cleaned or "/" in cleaned:
+        return None
+    if len(cleaned) >= 2 and cleaned[1] == ":" and cleaned[0].isalpha():
+        return None
+    return cleaned
+
+
+def sanitize_model_name(name: Any) -> str | None:
+    """Keep only valid model identifier strings; reject prose or file paths."""
+    if not isinstance(name, str):
+        return None
+    cleaned = name.strip()
+    if not cleaned or len(cleaned) > 100:
+        return None
+    if any(ch.isspace() for ch in cleaned):
+        return None
+    if "\\" in cleaned or ".." in cleaned or "://" in cleaned:
+        return None
+    if cleaned.startswith("/") or cleaned.count("/") > 2:
+        return None
+    if cleaned.lower() in {"unknown", "none", "null", "auto", "default"}:
+        return None
+    return cleaned
+
+
+def infer_provider(model: str) -> str | None:
+    """Infer model provider label from a sanitized model name."""
+    low = model.lower()
+    if "/" in low:
+        prefix = low.split("/", 1)[0]
+        if prefix in {"anthropic", "openai", "google", "deepseek", "xai", "moonshot", "minimax", "zhipu", "qwen", "meta"}:
+            return prefix
+    if "claude" in low:
+        return "anthropic"
+    if low.startswith(("gpt-", "o1", "o3", "o4", "codex")):
+        return "openai"
+    if "gemini" in low:
+        return "google"
+    if "deepseek" in low:
+        return "deepseek"
+    if "kimi" in low or "moonshot" in low:
+        return "moonshot"
+    if "grok" in low:
+        return "xai"
+    if "minimax" in low:
+        return "minimax"
+    if "glm" in low:
+        return "zhipu"
+    if "qwen" in low:
+        return "qwen"
+    return None
+
+
+def safe_error_label(exc: Exception) -> str:
+    """Return exception class name only so local paths in messages are never emitted."""
+    return f"error:{type(exc).__name__}"
+
+
+# ---------------------------------------------------------------------------
+# Git remote discovery (read-only) & fail-closed public GitHub verification
+# ---------------------------------------------------------------------------
+
+
+def parse_github_slug_from_url(raw_url: Any) -> str | None:
+    """Extract and validate a github.com 'owner/repo' slug, stripping credentials."""
+    if not isinstance(raw_url, str):
+        return None
+    cleaned = raw_url.strip()
+    if not cleaned or any(ch.isspace() for ch in cleaned):
+        return None
+
+    slug: str | None = None
+    # SCP-like SSH: [user@]github.com:owner/repo[.git]
+    scp_match = re.match(r"^(?:[^@/:]+@)?([^/:]+):(.+)$", cleaned)
+    if scp_match and "://" not in cleaned:
+        host, path_part = scp_match.group(1), scp_match.group(2)
+        if host.lower() != "github.com":
+            return None
+        slug = path_part
+    else:
+        try:
+            parsed = urllib.parse.urlsplit(cleaned)
+        except ValueError:
+            return None
+        if not parsed.hostname or parsed.hostname.lower() != "github.com":
+            return None
+        slug = parsed.path
+
+    slug = slug.strip("/")
+    if slug.lower().endswith(".git"):
+        slug = slug[:-4]
+    if not GITHUB_SLUG_RE.fullmatch(slug):
+        return None
+    owner, repo = slug.split("/", 1)
+    if owner in {".", ".."} or repo in {".", ".."}:
+        return None
+    return slug
+
+
+def parse_git_config_github_repo(config_path: Path) -> str | None:
+    """Read only remote URLs from .git/config; prefer 'origin', fallback to any github.com."""
+    try:
+        text = config_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+
+    current_remote: str | None = None
+    origin_slug: str | None = None
+    fallback_slug: str | None = None
+
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith(("#", ";")):
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            sec = line[1:-1].strip()
+            m = re.match(r'^remote\s+"([^"]+)"$', sec, flags=re.IGNORECASE)
+            current_remote = m.group(1) if m else None
+            continue
+        if current_remote is not None and "=" in line:
+            key, _, val = line.partition("=")
+            if key.strip().lower() == "url":
+                slug = parse_github_slug_from_url(val.strip().strip('"').strip("'"))
+                if slug:
+                    if current_remote == "origin":
+                        origin_slug = slug
+                        break
+                    if fallback_slug is None:
+                        fallback_slug = slug
+
+    return origin_slug or fallback_slug
+
+
+class GitRemoteResolver:
+    """Read-only, cached resolver from local cwd to candidate github.com owner/repo."""
+
+    def __init__(self) -> None:
+        self._cache: dict[str, str | None] = {}
+
+    def resolve_cwd(self, raw_cwd: Any) -> str | None:
+        if not isinstance(raw_cwd, str):
+            return None
+        cleaned = raw_cwd.strip()
+        if not cleaned or cleaned in {".", "/", "\\"}:
+            return None
+        norm_key = os.path.normcase(os.path.normpath(cleaned))
+        if norm_key in self._cache:
+            return self._cache[norm_key]
+
+        try:
+            start_path = Path(cleaned)
+            if not start_path.is_dir():
+                self._cache[norm_key] = None
+                return None
+        except OSError:
+            self._cache[norm_key] = None
+            return None
+
+        result: str | None = None
+        visited: list[str] = []
+        candidates = [start_path, *list(start_path.parents)[:20]]
+        for curr in candidates:
+            ckey = os.path.normcase(os.path.normpath(str(curr)))
+            if ckey in self._cache:
+                result = self._cache[ckey]
+                break
+            visited.append(ckey)
+            try:
+                dot_git = curr / ".git"
+                cfg_path = dot_git / "config"
+                if cfg_path.is_file():
+                    result = parse_git_config_github_repo(cfg_path)
+                    break
+                if dot_git.is_file():
+                    first = dot_git.read_text(encoding="utf-8", errors="replace").splitlines()[0].strip()
+                    if first.lower().startswith("gitdir:"):
+                        gitdir_raw = first.split(":", 1)[1].strip()
+                        gitdir = Path(gitdir_raw)
+                        if not gitdir.is_absolute():
+                            gitdir = (curr / gitdir).resolve()
+                        if (gitdir / "config").is_file():
+                            result = parse_git_config_github_repo(gitdir / "config")
+                        elif (gitdir / "commondir").is_file():
+                            cdir_raw = (gitdir / "commondir").read_text(encoding="utf-8", errors="replace").strip()
+                            cdir = (gitdir / cdir_raw).resolve()
+                            if (cdir / "config").is_file():
+                                result = parse_git_config_github_repo(cdir / "config")
+                        break
+            except (OSError, IndexError):
+                break
+
+        for k in visited:
+            self._cache[k] = result
+        self._cache[norm_key] = result
+        return result
+
+
+HttpFetchFn = Callable[[str, str, float], tuple[int, str, bytes]]
+
+
+def _unauthenticated_http_fetch(method: str, url: str, timeout: float) -> tuple[int, str, bytes]:
+    """Perform a strictly unauthenticated HTTPS request (no auth tokens/cookies)."""
+    req = urllib.request.Request(
+        url,
+        method=method,
+        headers={
+            "User-Agent": f"agent-wrapped/{COLLECTOR_VERSION}",
+            "Accept": "application/vnd.github+json",
+        },
+    )
+    # Build opener without cookie/auth handlers; never inject credentials
+    opener = urllib.request.build_opener(urllib.request.HTTPSHandler())
+    with opener.open(req, timeout=timeout) as resp:
+        status = int(getattr(resp, "status", 200))
+        final_url = str(resp.geturl())
+        body = resp.read(65536) if method.upper() == "GET" else b""
+        return status, final_url, body
+
+
+def _verify_single_public_repo(slug: str, fetch_fn: HttpFetchFn) -> bool:
+    """Return True iff unauthenticated HEAD https://github.com/<slug> returns 200 without /login redirect."""
+    target = f"https://github.com/{slug}"
+    try:
+        status, final_url, _ = fetch_fn("HEAD", target, GITHUB_VERIFY_TIMEOUT_SECONDS)
+    except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, OSError, ValueError):
+        return False
+    if status != 200:
+        return False
+    low_final = final_url.lower().rstrip("/")
+    low_target = target.lower().rstrip("/")
+    if "/login" in low_final:
+        return False
+    return low_final == low_target or low_final.startswith(low_target + "/")
+
+
+def _enrich_public_repo(slug: str, fetch_fn: HttpFetchFn) -> tuple[str, str | None, int | None] | None:
+    """Optionally enrich a verified public repo via unauthenticated GitHub REST API.
+
+    Returns (canonical_slug, language, stars) or None if unreachable/rate-limited.
+    If API explicitly reports private=True, returns ('__PRIVATE__', None, None).
+    """
+    api_url = f"https://api.github.com/repos/{slug}"
+    try:
+        status, _final_url, body = fetch_fn("GET", api_url, GITHUB_VERIFY_TIMEOUT_SECONDS)
+    except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, OSError, ValueError):
+        return None
+    if status != 200 or not body:
+        return None
+    try:
+        data = json.loads(body.decode("utf-8", errors="replace"))
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    if data.get("private") is not False:
+        return ("__PRIVATE__", None, None)
+    canon = data.get("full_name")
+    canon_slug = canon if isinstance(canon, str) and GITHUB_SLUG_RE.fullmatch(canon) else slug
+    lang = data.get("language") if isinstance(data.get("language"), str) else None
+    stars_raw = data.get("stargazers_count")
+    stars = int(stars_raw) if isinstance(stars_raw, int) and not isinstance(stars_raw, bool) and stars_raw >= 0 else None
+    return (canon_slug, lang, stars)
+
+
+def verify_public_github_repos(
+    candidate_counts: Counter[str],
+    *,
+    offline: bool,
+    http_fetch: HttpFetchFn | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Verify top candidate owner/repo slugs fail-closed without credentials."""
+    if offline or not candidate_counts:
+        return {}
+
+    fetch_fn = http_fetch or _unauthenticated_http_fetch
+    # Deduplicate case-insensitively while preserving highest-frequency casing
+    ranked_slugs: list[str] = []
+    seen_lower: set[str] = set()
+    for slug, _cnt in candidate_counts.most_common():
+        low = slug.lower()
+        if low in seen_lower:
+            continue
+        seen_lower.add(low)
+        ranked_slugs.append(slug)
+        if len(ranked_slugs) >= MAX_PUBLIC_VERIFY_CANDIDATES:
+            break
+
+    verified: dict[str, dict[str, Any]] = {}
+    with ThreadPoolExecutor(max_workers=min(8, max(1, len(ranked_slugs)))) as pool:
+        results = list(pool.map(lambda s: (s, _verify_single_public_repo(s, fetch_fn)), ranked_slugs))
+
+    verified_ranked = [s for s, ok in results if ok]
+    for slug in verified_ranked:
+        verified[slug.lower()] = {
+            "repo": slug,
+            "url": f"https://github.com/{slug}",
+            "language": None,
+            "stars": None,
+        }
+
+    top_to_enrich = verified_ranked[:MAX_PUBLIC_ENRICH_REPOS]
+    if top_to_enrich:
+        with ThreadPoolExecutor(max_workers=min(5, len(top_to_enrich))) as pool:
+            enrich_results = list(pool.map(lambda s: (s, _enrich_public_repo(s, fetch_fn)), top_to_enrich))
+        for slug, info in enrich_results:
+            if info is None:
+                continue
+            canon, lang, stars = info
+            if canon == "__PRIVATE__":
+                verified.pop(slug.lower(), None)
+                continue
+            verified[slug.lower()] = {
+                "repo": canon,
+                "url": f"https://github.com/{canon}",
+                "language": lang,
+                "stars": stars,
+            }
+
+    return verified
+
+
+def _as_int(val: Any) -> int:
+    if isinstance(val, bool):
+        return 0
+    if isinstance(val, (int, float)):
+        return int(val) if val > 0 else 0
+    return 0
+
+
+def _as_float(val: Any) -> float | None:
+    if isinstance(val, bool):
+        return None
+    if isinstance(val, (int, float)):
+        return float(val)
+    return None
+
+
+def parse_timestamp(value: Any) -> datetime | None:
+    """Parse ISO-8601 strings or epoch timestamps (s/ms/us/ns) into UTC datetime."""
+    if value is None or isinstance(value, bool):
+        return None
+    dt: datetime | None = None
+    if isinstance(value, (int, float)):
+        ts = float(value)
+        if ts <= 0:
+            return None
+        if ts > 1e17:
+            ts /= 1e9
+        elif ts > 1e14:
+            ts /= 1e6
+        elif ts > 1e11:
+            ts /= 1e3
+        try:
+            dt = datetime.fromtimestamp(ts, tz=timezone.utc)
+        except (OSError, OverflowError, ValueError):
+            return None
+    elif isinstance(value, str):
+        raw = value.strip()
+        if not raw:
+            return None
+        # Numeric string
+        if re.fullmatch(r"\d+(\.\d+)?", raw):
+            return parse_timestamp(float(raw))
+        if raw.endswith("Z"):
+            raw = raw[:-1] + "+00:00"
+        try:
+            dt = datetime.fromisoformat(raw)
+        except ValueError:
+            for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S"):
+                try:
+                    dt = datetime.strptime(raw[:19], fmt)
+                    break
+                except ValueError:
+                    continue
+        if dt is None:
+            return None
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        else:
+            dt = dt.astimezone(timezone.utc)
+    if dt is None or dt.year < 2020 or dt.year > 2100:
+        return None
+    return dt
+
+
+def mtime_utc(path: Path) -> datetime | None:
+    try:
+        return parse_timestamp(path.stat().st_mtime)
+    except OSError:
+        return None
+
+
+def iter_jsonl(path: Path) -> Iterator[dict[str, Any]]:
+    """Stream JSON objects from a JSONL file without loading it all into memory."""
+    try:
+        with path.open("r", encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                stripped = line.strip()
+                if not stripped or not stripped.startswith("{"):
+                    continue
+                try:
+                    obj = json.loads(stripped)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(obj, dict):
+                    yield obj
+    except OSError:
+        return
+
+
+def read_json_safe(path: Path) -> Any:
+    """Safely read a JSON file with UTF-8 encoding."""
+    try:
+        with path.open("r", encoding="utf-8", errors="replace") as fh:
+            return json.load(fh)
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+@contextmanager
+def open_sqlite_copy(db_path: Path, *, prefer_direct_over_bytes: int = 50 * 1024 * 1024, max_copy_bytes: int = 500 * 1024 * 1024) -> Iterator[sqlite3.Connection]:
+    """Safely open a potentially locked SQLite DB read-only.
+
+    For DBs <= 50 MB, copies .db + -wal + -shm to a temp dir so live write locks
+    never block and WAL frames are included. For larger DBs (up to multi-GB),
+    tries direct URI ?mode=ro first to avoid filling temp disk space, falling
+    back to temp copy only if locked and <= 500 MB.
+    """
+    try:
+        db_size = db_path.stat().st_size
+    except OSError:
+        db_size = 0
+
+    if db_size > prefer_direct_over_bytes:
+        try:
+            conn = sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True, timeout=2.0)
+            try:
+                # Verify queryability right away
+                conn.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
+                yield conn
+                return
+            finally:
+                conn.close()
+        except sqlite3.Error:
+            if db_size > max_copy_bytes:
+                raise
+
+    with tempfile.TemporaryDirectory(prefix="agent_wrapped_") as tmpdir:
+        tmp_dir = Path(tmpdir)
+        dst_db = tmp_dir / db_path.name
+        shutil.copy2(db_path, dst_db)
+        for suffix in ("-wal", "-shm"):
+            sidecar = Path(f"{db_path}{suffix}")
+            if sidecar.exists():
+                try:
+                    shutil.copy2(sidecar, Path(f"{dst_db}{suffix}"))
+                except OSError:
+                    pass
+        conn = sqlite3.connect(str(dst_db))
+        try:
+            yield conn
+        finally:
+            conn.close()
+
+
+def sqlite_tables(conn: sqlite3.Connection) -> set[str]:
+    try:
+        rows = conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+        return {str(r[0]) for r in rows}
+    except sqlite3.Error:
+        return set()
+
+
+def sqlite_columns(conn: sqlite3.Connection, table: str) -> set[str]:
+    if not re.fullmatch(r"[A-Za-z0-9_]+", table):
+        return set()
+    try:
+        rows = conn.execute(f"PRAGMA table_info({table})").fetchall()
+        return {str(r[1]) for r in rows}
+    except sqlite3.Error:
+        return set()
+
+
+# ---------------------------------------------------------------------------
+# Normalized data model & pricing
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class TokenUsage:
+    input: int = 0
+    output: int = 0
+    cache_read: int = 0
+    cache_write: int = 0
+    has_usage: bool = False
+
+    @property
+    def total(self) -> int:
+        return self.input + self.output + self.cache_read + self.cache_write
+
+    def add(
+        self,
+        *,
+        inp: int = 0,
+        out: int = 0,
+        cache_read: int = 0,
+        cache_write: int = 0,
+        input_includes_cache: bool = False,
+    ) -> None:
+        cr = max(0, cache_read)
+        cw = max(0, cache_write)
+        raw_in = max(0, inp)
+        uncached_in = max(0, raw_in - cr) if input_includes_cache else raw_in
+        out_val = max(0, out)
+        if uncached_in or out_val or cr or cw:
+            self.has_usage = True
+        self.input += uncached_in
+        self.output += out_val
+        self.cache_read += cr
+        self.cache_write += cw
+
+    def merge(self, other: TokenUsage) -> None:
+        if not other.has_usage:
+            return
+        self.has_usage = True
+        self.input += other.input
+        self.output += other.output
+        self.cache_read += other.cache_read
+        self.cache_write += other.cache_write
+
+
+@dataclass
+class SessionRecord:
+    harness: str
+    session_key: str
+    started_at: datetime | None = None
+    ended_at: datetime | None = None
+    event_timestamps: list[datetime] = field(default_factory=list)
+    user_turns: int = 0
+    assistant_turns: int = 0
+    has_turns: bool = False
+    project_hash: str | None = None
+    candidate_repo: str | None = None
+    tokens: TokenUsage = field(default_factory=TokenUsage)
+    model_tokens: dict[str, TokenUsage] = field(default_factory=dict)
+    model_turns: Counter[str] = field(default_factory=Counter)
+    tools: Counter[str] = field(default_factory=Counter)
+    explicit_duration_minutes: float | None = None
+    explicit_cost_usd: float | None = None
+
+    def record_ts(self, dt: datetime | None) -> None:
+        if dt is None:
+            return
+        self.event_timestamps.append(dt)
+        if self.started_at is None or dt < self.started_at:
+            self.started_at = dt
+        if self.ended_at is None or dt > self.ended_at:
+            self.ended_at = dt
+
+    def add_usage(
+        self,
+        model: str | None,
+        *,
+        inp: int = 0,
+        out: int = 0,
+        cache_read: int = 0,
+        cache_write: int = 0,
+        input_includes_cache: bool = False,
+    ) -> None:
+        before_tot = self.tokens.total
+        self.tokens.add(
+            inp=inp,
+            out=out,
+            cache_read=cache_read,
+            cache_write=cache_write,
+            input_includes_cache=input_includes_cache,
+        )
+        if model:
+            mt = self.model_tokens.setdefault(model, TokenUsage())
+            mt.add(
+                inp=inp,
+                out=out,
+                cache_read=cache_read,
+                cache_write=cache_write,
+                input_includes_cache=input_includes_cache,
+            )
+            if self.tokens.total == before_tot and (inp or out or cache_read or cache_write):
+                mt.has_usage = True
+
+    def add_turn(self, role: str, model: str | None = None) -> None:
+        self.has_turns = True
+        if role == "user":
+            self.user_turns += 1
+        elif role == "assistant":
+            self.assistant_turns += 1
+        if model:
+            self.model_turns[model] += 1
+
+    def add_tool(self, raw_name: Any) -> None:
+        clean = sanitize_tool_name(raw_name)
+        if clean:
+            self.tools[clean] += 1
+
+    @property
+    def total_turns(self) -> int | None:
+        if not self.has_turns:
+            return None
+        return self.user_turns + self.assistant_turns
+
+    def duration_minutes(self) -> float | None:
+        if self.explicit_duration_minutes is not None and 0 <= self.explicit_duration_minutes <= 24 * 60:
+            return round(self.explicit_duration_minutes, 2)
+        if len(self.event_timestamps) >= 2:
+            ordered = sorted(self.event_timestamps)
+            active_sec = 0.0
+            for prev, curr in zip(ordered, ordered[1:]):
+                delta = (curr - prev).total_seconds()
+                if 0 <= delta <= SESSION_GAP_SECONDS:
+                    active_sec += delta
+            if active_sec > 0:
+                return round(active_sec / 60.0, 2)
+        if self.started_at is not None and self.ended_at is not None:
+            delta_min = (self.ended_at - self.started_at).total_seconds() / 60.0
+            if 0 <= delta_min <= MAX_SINGLE_SPAN_HOURS * 60:
+                return round(delta_min, 2)
+        return None
+
+
+def lookup_pricing(model: str | None) -> tuple[float, float, float, float] | None:
+    if not model:
+        return None
+    low = model.lower()
+    for pattern, inp, out, cr, cw in PRICING_PER_MILLION:
+        if pattern in low:
+            return (inp, out, cr, cw)
+    return None
+
+
+def estimate_usage_usd(model: str | None, usage: TokenUsage) -> float | None:
+    if not usage.has_usage:
+        return None
+    rates = lookup_pricing(model)
+    if rates is None:
+        return None
+    inp_r, out_r, cr_r, cw_r = rates
+    usd = (
+        usage.input * inp_r
+        + usage.output * out_r
+        + usage.cache_read * cr_r
+        + usage.cache_write * cw_r
+    ) / 1_000_000.0
+    return usd
+
+
+def estimate_session_usd(session: SessionRecord) -> float | None:
+    if session.explicit_cost_usd is not None and session.explicit_cost_usd > 0:
+        return session.explicit_cost_usd
+    if not session.tokens.has_usage:
+        return None
+    if session.model_tokens:
+        total = 0.0
+        any_priced = False
+        for model_name, mt in session.model_tokens.items():
+            est = estimate_usage_usd(model_name, mt)
+            if est is not None:
+                total += est
+                any_priced = True
+        return total if any_priced else None
+    if session.model_turns:
+        top_model = session.model_turns.most_common(1)[0][0]
+        return estimate_usage_usd(top_model, session.tokens)
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Cross-platform directory resolution & adapter registry
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class AdapterContext:
+    platform_name: str
+    home: Path
+    env: Mapping[str, str]
+    hasher: ProjectHasher
+    local_tz: tzinfo
+    git_resolver: GitRemoteResolver = field(default_factory=GitRemoteResolver)
+
+    def appdata(self) -> Path | None:
+        if self.platform_name == "windows":
+            val = self.env.get("APPDATA")
+            return Path(val) if val else self.home / "AppData" / "Roaming"
+        if self.platform_name == "macos":
+            return self.home / "Library" / "Application Support"
+        val = self.env.get("XDG_CONFIG_HOME")
+        return Path(val) if val else self.home / ".config"
+
+    def local_appdata(self) -> Path | None:
+        if self.platform_name == "windows":
+            val = self.env.get("LOCALAPPDATA")
+            return Path(val) if val else self.home / "AppData" / "Local"
+        if self.platform_name == "macos":
+            return self.home / "Library" / "Application Support"
+        val = self.env.get("XDG_DATA_HOME")
+        return Path(val) if val else self.home / ".local" / "share"
+
+    def xdg_data(self) -> Path:
+        val = self.env.get("XDG_DATA_HOME")
+        return Path(val) if val else self.home / ".local" / "share"
+
+    def xdg_config(self) -> Path:
+        val = self.env.get("XDG_CONFIG_HOME")
+        return Path(val) if val else self.home / ".config"
+
+
+@dataclass
+class AdapterResult:
+    sessions: list[SessionRecord] = field(default_factory=list)
+    files_scanned: int = 0
+    status: str = "not_found"
+
+
+@dataclass(frozen=True)
+class AdapterSpec:
+    harness: str
+    display_name: str
+    capabilities: dict[str, bool]
+    collect_fn: Callable[[AdapterContext], AdapterResult]
+    default_enabled: bool = True
+
+
+ADAPTER_REGISTRY: dict[str, AdapterSpec] = {}
+
+
+def register_adapter(
+    harness: str,
+    display_name: str,
+    *,
+    tokens: bool = False,
+    cache_tokens: bool = False,
+    models: bool = False,
+    tools: bool = False,
+    projects: bool = False,
+    default_enabled: bool = True,
+) -> Callable[[Callable[[AdapterContext], AdapterResult]], Callable[[AdapterContext], AdapterResult]]:
+    def decorator(fn: Callable[[AdapterContext], AdapterResult]) -> Callable[[AdapterContext], AdapterResult]:
+        ADAPTER_REGISTRY[harness] = AdapterSpec(
+            harness=harness,
+            display_name=display_name,
+            capabilities={
+                "tokens": tokens,
+                "cache_tokens": cache_tokens,
+                "models": models,
+                "tools": tools,
+                "projects": projects,
+            },
+            collect_fn=fn,
+            default_enabled=default_enabled,
+        )
+        return fn
+
+    return decorator
+
+
+def _status_from(sessions: list[SessionRecord], files_scanned: int) -> str:
+    if sessions:
+        return "collected"
+    if files_scanned > 0:
+        return "empty"
+    return "not_found"
+
+
+# ---------------------------------------------------------------------------
+# Individual Harness Adapters
+# ---------------------------------------------------------------------------
+
+
+@register_adapter(
+    "claude_code",
+    "Claude Code",
+    tokens=True,
+    cache_tokens=True,
+    models=True,
+    tools=True,
+    projects=True,
+)
+def collect_claude_code(ctx: AdapterContext) -> AdapterResult:
+    roots: list[Path] = []
+    if ctx.env.get("CLAUDE_CONFIG_DIR"):
+        roots.append(Path(ctx.env["CLAUDE_CONFIG_DIR"]) / "projects")
+    roots.append(ctx.home / ".claude" / "projects")
+    roots.append(ctx.home / ".config" / "claude" / "projects")
+
+    existing_roots = [r for r in dict.fromkeys(roots) if r.is_dir()]
+    if not existing_roots:
+        return AdapterResult(status="not_found")
+
+    sessions_map: dict[str, SessionRecord] = {}
+    # Dedup key: (session_id, message.id) -> (model, inp, out, cr, cw)
+    seen_messages: dict[tuple[str, str], tuple[str | None, int, int, int, int]] = {}
+    files_scanned = 0
+
+    for root in existing_roots:
+        try:
+            proj_dirs = [p for p in root.iterdir() if p.is_dir()]
+        except OSError:
+            continue
+        for proj_dir in proj_dirs:
+            proj_hash = ctx.hasher.hash(proj_dir.name)
+            try:
+                jsonl_files = list(proj_dir.rglob("*.jsonl"))
+            except OSError:
+                continue
+            for fp in jsonl_files:
+                files_scanned += 1
+                is_subagent_file = "subagents" in fp.parts
+                fallback_sid = fp.parent.parent.name if is_subagent_file else fp.stem
+                for obj in iter_jsonl(fp):
+                    if obj.get("isApiErrorMessage") is True:
+                        continue
+                    sid = obj.get("sessionId")
+                    if not isinstance(sid, str) or not sid.strip():
+                        sid = fallback_sid
+                    sess = sessions_map.get(sid)
+                    if sess is None:
+                        sess = SessionRecord(harness="claude_code", session_key=sid)
+                        sessions_map[sid] = sess
+                    if sess.project_hash is None:
+                        sess.project_hash = ctx.hasher.hash(obj.get("cwd")) or proj_hash
+                    if sess.candidate_repo is None and obj.get("cwd"):
+                        sess.candidate_repo = ctx.git_resolver.resolve_cwd(obj.get("cwd"))
+
+                    dt = parse_timestamp(obj.get("timestamp"))
+                    sess.record_ts(dt)
+
+                    rtype = obj.get("type")
+                    if rtype == "user":
+                        if not obj.get("isSidechain"):
+                            sess.add_turn("user")
+                    elif rtype == "assistant":
+                        msg = obj.get("message")
+                        if not isinstance(msg, dict):
+                            continue
+                        model = sanitize_model_name(msg.get("model"))
+                        if not obj.get("isSidechain"):
+                            # Count assistant turn once per unique message.id if available
+                            mid = msg.get("id")
+                            if isinstance(mid, str) and mid:
+                                if (sid, mid) not in seen_messages:
+                                    sess.add_turn("assistant", model)
+                            else:
+                                sess.add_turn("assistant", model)
+
+                        content = msg.get("content")
+                        if isinstance(content, list):
+                            for item in content:
+                                if isinstance(item, dict) and item.get("type") == "tool_use":
+                                    sess.add_tool(item.get("name"))
+
+                        usage = msg.get("usage")
+                        if isinstance(usage, dict):
+                            inp = _as_int(usage.get("input_tokens"))
+                            out = _as_int(usage.get("output_tokens"))
+                            cr = _as_int(usage.get("cache_read_input_tokens"))
+                            cw = _as_int(usage.get("cache_creation_input_tokens"))
+                            mid = msg.get("id")
+                            if isinstance(mid, str) and mid:
+                                prev = seen_messages.get((sid, mid))
+                                if prev is None:
+                                    seen_messages[(sid, mid)] = (model, inp, out, cr, cw)
+                                else:
+                                    p_model, p_in, p_out, p_cr, p_cw = prev
+                                    seen_messages[(sid, mid)] = (
+                                        model or p_model,
+                                        max(p_in, inp),
+                                        max(p_out, out),
+                                        max(p_cr, cr),
+                                        max(p_cw, cw),
+                                    )
+                            else:
+                                sess.add_usage(model, inp=inp, out=out, cache_read=cr, cache_write=cw)
+
+    for (sid, _mid), (model, inp, out, cr, cw) in seen_messages.items():
+        sess = sessions_map[sid]
+        sess.add_usage(model, inp=inp, out=out, cache_read=cr, cache_write=cw)
+
+    sessions = list(sessions_map.values())
+    return AdapterResult(sessions=sessions, files_scanned=files_scanned, status=_status_from(sessions, files_scanned))
+
+
+@register_adapter(
+    "codex",
+    "Codex",
+    tokens=True,
+    cache_tokens=True,
+    models=True,
+    tools=True,
+    projects=True,
+)
+def collect_codex(ctx: AdapterContext) -> AdapterResult:
+    codex_home = Path(ctx.env["CODEX_HOME"]) if ctx.env.get("CODEX_HOME") else ctx.home / ".codex"
+    search_dirs = [codex_home / "sessions", codex_home / "archived_sessions"]
+    existing_dirs = [d for d in search_dirs if d.is_dir()]
+    if not existing_dirs:
+        return AdapterResult(status="not_found")
+
+    files_scanned = 0
+    seen_sids: set[str] = set()
+    sessions: list[SessionRecord] = []
+
+    for sdir in existing_dirs:
+        try:
+            rollout_files = sorted(sdir.rglob("rollout-*.jsonl"))
+        except OSError:
+            continue
+        for fp in rollout_files:
+            files_scanned += 1
+            sess = SessionRecord(harness="codex", session_key=fp.stem)
+            current_model: str | None = None
+            has_usage_records = False
+            seen_resp_ids: set[str] = set()
+            record_usages: list[tuple[str | None, int, int, int, int]] = []
+            event_deltas: list[tuple[str | None, int, int, int, int]] = []
+            prev_total_snapshot: tuple[int, int, int, int] | None = None
+
+            for obj in iter_jsonl(fp):
+                dt = parse_timestamp(obj.get("timestamp"))
+                sess.record_ts(dt)
+                rtype = obj.get("type")
+                payload = obj.get("payload")
+                if not isinstance(payload, dict):
+                    continue
+
+                if rtype == "session_meta":
+                    sid = payload.get("id") or payload.get("session_id")
+                    if isinstance(sid, str) and sid.strip():
+                        sess.session_key = sid.strip()
+                    if sess.project_hash is None:
+                        sess.project_hash = ctx.hasher.hash(payload.get("cwd"))
+                    if sess.candidate_repo is None and payload.get("cwd"):
+                        sess.candidate_repo = ctx.git_resolver.resolve_cwd(payload.get("cwd"))
+                elif rtype == "world_state":
+                    st = payload.get("state")
+                    if isinstance(st, dict):
+                        current_model = sanitize_model_name(st.get("model")) or current_model
+                elif rtype == "response_item":
+                    ptype = payload.get("type")
+                    if ptype == "message":
+                        role = payload.get("role")
+                        if role in ("user", "assistant"):
+                            sess.add_turn(role, current_model if role == "assistant" else None)
+                    elif ptype == "function_call":
+                        sess.add_tool(payload.get("name"))
+                elif rtype == "token_usage_record":
+                    has_usage_records = True
+                    resp_id = payload.get("response_id")
+                    if isinstance(resp_id, str) and resp_id:
+                        if resp_id in seen_resp_ids:
+                            continue
+                        seen_resp_ids.add(resp_id)
+                    m = sanitize_model_name(payload.get("model")) or current_model
+                    if m:
+                        current_model = m
+                    u = payload.get("usage")
+                    if isinstance(u, dict):
+                        record_usages.append(
+                            (
+                                m,
+                                _as_int(u.get("input_tokens")),
+                                _as_int(u.get("output_tokens")),
+                                _as_int(u.get("cached_input_tokens")),
+                                _as_int(u.get("cache_write_input_tokens")),
+                            )
+                        )
+                elif rtype == "event_msg":
+                    ptype = payload.get("type")
+                    if ptype == "thread_settings_applied":
+                        ts = payload.get("thread_settings")
+                        if isinstance(ts, dict):
+                            current_model = sanitize_model_name(ts.get("model")) or current_model
+                    elif ptype == "token_count":
+                        info = payload.get("info")
+                        if not isinstance(info, dict):
+                            continue
+                        tot = info.get("total_token_usage")
+                        last = info.get("last_token_usage")
+                        tot_sig: tuple[int, int, int, int] | None = None
+                        if isinstance(tot, dict):
+                            tot_sig = (
+                                _as_int(tot.get("input_tokens")),
+                                _as_int(tot.get("output_tokens")),
+                                _as_int(tot.get("cached_input_tokens")),
+                                _as_int(tot.get("cache_write_input_tokens")),
+                            )
+                            if tot_sig == prev_total_snapshot:
+                                continue
+                        if isinstance(last, dict):
+                            event_deltas.append(
+                                (
+                                    current_model,
+                                    _as_int(last.get("input_tokens")),
+                                    _as_int(last.get("output_tokens")),
+                                    _as_int(last.get("cached_input_tokens")),
+                                    _as_int(last.get("cache_write_input_tokens")),
+                                )
+                            )
+                        elif tot_sig is not None:
+                            prev = prev_total_snapshot or (0, 0, 0, 0)
+                            event_deltas.append(
+                                (
+                                    current_model,
+                                    max(0, tot_sig[0] - prev[0]),
+                                    max(0, tot_sig[1] - prev[1]),
+                                    max(0, tot_sig[2] - prev[2]),
+                                    max(0, tot_sig[3] - prev[3]),
+                                )
+                            )
+                        if tot_sig is not None:
+                            prev_total_snapshot = tot_sig
+
+            if sess.session_key in seen_sids:
+                continue
+            seen_sids.add(sess.session_key)
+
+            if sess.started_at is None:
+                sess.record_ts(mtime_utc(fp))
+
+            chosen = record_usages if has_usage_records else event_deltas
+            for m, inp, out, cr, cw in chosen:
+                sess.add_usage(m, inp=inp, out=out, cache_read=cr, cache_write=cw, input_includes_cache=True)
+
+            if sess.has_turns or sess.tokens.has_usage or sess.started_at is not None:
+                sessions.append(sess)
+
+    return AdapterResult(sessions=sessions, files_scanned=files_scanned, status=_status_from(sessions, files_scanned))
+
+
+@register_adapter(
+    "opencode",
+    "OpenCode",
+    tokens=True,
+    cache_tokens=True,
+    models=True,
+    tools=True,
+    projects=True,
+)
+def collect_opencode(ctx: AdapterContext) -> AdapterResult:
+    db_candidates: list[Path] = []
+    if ctx.env.get("OPENCODE_DB"):
+        db_candidates.append(Path(ctx.env["OPENCODE_DB"]))
+    if ctx.env.get("OPENCODE_DATA_DIR"):
+        db_candidates.append(Path(ctx.env["OPENCODE_DATA_DIR"]) / "opencode.db")
+    local_app = ctx.local_appdata()
+    if local_app:
+        db_candidates.append(local_app / "opencode" / "opencode.db")
+    db_candidates.append(ctx.xdg_data() / "opencode" / "opencode.db")
+    db_candidates.append(ctx.home / ".local" / "share" / "opencode" / "opencode.db")
+
+    db_path = next((p for p in dict.fromkeys(db_candidates) if p.is_file()), None)
+    if db_path is not None:
+        sessions_map: dict[str, SessionRecord] = {}
+        try:
+            with open_sqlite_copy(db_path) as conn:
+                tables = sqlite_tables(conn)
+                if "session" in tables:
+                    cols = sqlite_columns(conn, "session")
+                    has_pid = "project_id" in cols
+                    has_dir = "directory" in cols
+                    sel_cols = ["id", "time_created", "time_updated"]
+                    if has_pid:
+                        sel_cols.append("project_id")
+                    if has_dir:
+                        sel_cols.append("directory")
+                    for row in conn.execute(f"SELECT {', '.join(sel_cols)} FROM session"):
+                        rec = dict(zip(sel_cols, row))
+                        sid = str(rec["id"])
+                        sess = SessionRecord(harness="opencode", session_key=sid)
+                        sess.record_ts(parse_timestamp(rec.get("time_created")))
+                        sess.record_ts(parse_timestamp(rec.get("time_updated")))
+                        sess.project_hash = ctx.hasher.hash(rec.get("project_id") or rec.get("directory"))
+                        if rec.get("directory"):
+                            sess.candidate_repo = ctx.git_resolver.resolve_cwd(rec.get("directory"))
+                        sessions_map[sid] = sess
+
+                msgs_with_tokens: set[str] = set()
+                if "message" in tables:
+                    for sid_raw, t_created, raw_data in conn.execute(
+                        "SELECT session_id, time_created, data FROM message"
+                    ):
+                        sid = str(sid_raw)
+                        sess = sessions_map.setdefault(sid, SessionRecord(harness="opencode", session_key=sid))
+                        sess.record_ts(parse_timestamp(t_created))
+                        try:
+                            data = json.loads(raw_data) if isinstance(raw_data, str) else {}
+                        except json.JSONDecodeError:
+                            continue
+                        if not isinstance(data, dict):
+                            continue
+                        role = data.get("role")
+                        model = sanitize_model_name(
+                            data.get("modelID")
+                            or (data.get("model") or {}).get("modelID")
+                            if isinstance(data.get("model"), dict)
+                            else data.get("modelID")
+                        )
+                        if role in ("user", "assistant"):
+                            sess.add_turn(role, model if role == "assistant" else None)
+                        t_obj = data.get("time")
+                        if isinstance(t_obj, dict):
+                            sess.record_ts(parse_timestamp(t_obj.get("created")))
+                            sess.record_ts(parse_timestamp(t_obj.get("completed")))
+                        tok = data.get("tokens")
+                        if isinstance(tok, dict):
+                            # Record presence of tokens on this message to avoid double-counting step-finish
+                            cache = tok.get("cache") if isinstance(tok.get("cache"), dict) else {}
+                            inp = _as_int(tok.get("input"))
+                            out = _as_int(tok.get("output")) + _as_int(tok.get("reasoning"))
+                            cr = _as_int(cache.get("read"))
+                            cw = _as_int(cache.get("write"))
+                            if inp or out or cr or cw:
+                                msgs_with_tokens.add(f"{sid}:{data.get('id', '')}")
+                                sess.add_usage(model, inp=inp, out=out, cache_read=cr, cache_write=cw)
+
+                if "part" in tables:
+                    for mid_raw, sid_raw, raw_data in conn.execute(
+                        "SELECT message_id, session_id, data FROM part"
+                    ):
+                        sid = str(sid_raw)
+                        sess = sessions_map.get(sid)
+                        if sess is None:
+                            continue
+                        try:
+                            data = json.loads(raw_data) if isinstance(raw_data, str) else {}
+                        except json.JSONDecodeError:
+                            continue
+                        if not isinstance(data, dict):
+                            continue
+                        ptype = data.get("type")
+                        if ptype == "tool":
+                            sess.add_tool(data.get("tool"))
+                        elif ptype == "step-finish" and f"{sid}:{mid_raw}" not in msgs_with_tokens:
+                            tok = data.get("tokens")
+                            if isinstance(tok, dict):
+                                cache = tok.get("cache") if isinstance(tok.get("cache"), dict) else {}
+                                sess.add_usage(
+                                    None,
+                                    inp=_as_int(tok.get("input")),
+                                    out=_as_int(tok.get("output")) + _as_int(tok.get("reasoning")),
+                                    cache_read=_as_int(cache.get("read")),
+                                    cache_write=_as_int(cache.get("write")),
+                                )
+        except (OSError, sqlite3.Error) as exc:
+            return AdapterResult(files_scanned=1, status=safe_error_label(exc))
+
+        sessions = list(sessions_map.values())
+        return AdapterResult(sessions=sessions, files_scanned=1, status=_status_from(sessions, 1))
+
+    # Legacy JSON directory fallback
+    storage_candidates = [
+        ctx.xdg_data() / "opencode" / "storage",
+        ctx.home / ".local" / "share" / "opencode" / "storage",
+    ]
+    if local_app:
+        storage_candidates.insert(0, local_app / "opencode" / "storage")
+    storage_dir = next((p for p in storage_candidates if p.is_dir()), None)
+    if storage_dir is None:
+        return AdapterResult(status="not_found")
+
+    sessions_map = {}
+    files_scanned = 0
+    sess_dir = storage_dir / "session"
+    if sess_dir.is_dir():
+        for fp in sess_dir.rglob("*.json"):
+            files_scanned += 1
+            d = read_json_safe(fp)
+            if not isinstance(d, dict):
+                continue
+            sid = str(d.get("id") or fp.stem)
+            sess = SessionRecord(harness="opencode", session_key=sid)
+            t = d.get("time") if isinstance(d.get("time"), dict) else {}
+            sess.record_ts(parse_timestamp(t.get("created") or d.get("time_created")))
+            sess.record_ts(parse_timestamp(t.get("updated") or d.get("time_updated")))
+            sess.project_hash = ctx.hasher.hash(d.get("projectID") or d.get("directory"))
+            if d.get("directory"):
+                sess.candidate_repo = ctx.git_resolver.resolve_cwd(d.get("directory"))
+            sessions_map[sid] = sess
+
+    msg_dir = storage_dir / "message"
+    if msg_dir.is_dir():
+        for fp in msg_dir.rglob("msg_*.json"):
+            files_scanned += 1
+            d = read_json_safe(fp)
+            if not isinstance(d, dict):
+                continue
+            sid = str(d.get("sessionID") or fp.parent.name)
+            sess = sessions_map.setdefault(sid, SessionRecord(harness="opencode", session_key=sid))
+            t = d.get("time") if isinstance(d.get("time"), dict) else {}
+            sess.record_ts(parse_timestamp(t.get("created")))
+            sess.record_ts(parse_timestamp(t.get("completed")))
+            model = sanitize_model_name(d.get("modelID"))
+            role = d.get("role")
+            if role in ("user", "assistant"):
+                sess.add_turn(role, model if role == "assistant" else None)
+            tok = d.get("tokens")
+            if isinstance(tok, dict):
+                cache = tok.get("cache") if isinstance(tok.get("cache"), dict) else {}
+                sess.add_usage(
+                    model,
+                    inp=_as_int(tok.get("input")),
+                    out=_as_int(tok.get("output")) + _as_int(tok.get("reasoning")),
+                    cache_read=_as_int(cache.get("read")),
+                    cache_write=_as_int(cache.get("write")),
+                )
+
+    part_dir = storage_dir / "part"
+    if part_dir.is_dir():
+        for fp in part_dir.rglob("prt_*.json"):
+            files_scanned += 1
+            d = read_json_safe(fp)
+            if not isinstance(d, dict):
+                continue
+            sid = str(d.get("sessionID") or "")
+            sess = sessions_map.get(sid)
+            if sess and d.get("type") == "tool":
+                sess.add_tool(d.get("tool"))
+
+    sessions = list(sessions_map.values())
+    return AdapterResult(sessions=sessions, files_scanned=files_scanned, status=_status_from(sessions, files_scanned))
+
+
+@register_adapter(
+    "gemini_cli",
+    "Gemini CLI",
+    tokens=True,
+    cache_tokens=True,
+    models=True,
+    tools=True,
+    projects=True,
+)
+def collect_gemini_cli(ctx: AdapterContext) -> AdapterResult:
+    base = Path(ctx.env["GEMINI_CLI_HOME"]) if ctx.env.get("GEMINI_CLI_HOME") else ctx.home / ".gemini"
+    tmp_dir = base / "tmp"
+    if not tmp_dir.is_dir():
+        return AdapterResult(status="not_found")
+
+    sessions_map: dict[str, SessionRecord] = {}
+    files_scanned = 0
+
+    for fp in tmp_dir.glob("*/chats/session-*.jsonl"):
+        files_scanned += 1
+        proj_hash = ctx.hasher.hash(fp.parent.parent.name)
+        sess: SessionRecord | None = None
+        for obj in iter_jsonl(fp):
+            if "sessionId" in obj and ("startTime" in obj or "messages" in obj or "kind" in obj):
+                sid = str(obj.get("sessionId") or fp.stem)
+                sess = sessions_map.setdefault(sid, SessionRecord(harness="gemini_cli", session_key=sid))
+                sess.project_hash = ctx.hasher.hash(obj.get("projectHash")) or proj_hash
+                sess.record_ts(parse_timestamp(obj.get("startTime")))
+                sess.record_ts(parse_timestamp(obj.get("lastUpdated")))
+                continue
+            if sess is None:
+                sess = sessions_map.setdefault(fp.stem, SessionRecord(harness="gemini_cli", session_key=fp.stem))
+                sess.project_hash = proj_hash
+            sess.record_ts(parse_timestamp(obj.get("timestamp")))
+            mtype = obj.get("type")
+            model = sanitize_model_name(obj.get("model"))
+            if mtype == "user":
+                sess.add_turn("user")
+            elif mtype == "gemini":
+                sess.add_turn("assistant", model)
+            tok = obj.get("tokens")
+            if isinstance(tok, dict):
+                out = _as_int(tok.get("output")) + _as_int(tok.get("thoughts")) + _as_int(tok.get("tool"))
+                sess.add_usage(
+                    model,
+                    inp=_as_int(tok.get("input")),
+                    out=out,
+                    cache_read=_as_int(tok.get("cached")),
+                    input_includes_cache=True,
+                )
+            tcs = obj.get("toolCalls")
+            if isinstance(tcs, list):
+                for tc in tcs:
+                    if isinstance(tc, dict):
+                        sess.add_tool(tc.get("name"))
+
+    for fp in tmp_dir.glob("*/chats/session-*.json"):
+        files_scanned += 1
+        d = read_json_safe(fp)
+        if not isinstance(d, dict):
+            continue
+        sid = str(d.get("sessionId") or fp.stem)
+        if sid in sessions_map:
+            continue
+        proj_hash = ctx.hasher.hash(d.get("projectHash")) or ctx.hasher.hash(fp.parent.parent.name)
+        sess = SessionRecord(harness="gemini_cli", session_key=sid, project_hash=proj_hash)
+        sess.record_ts(parse_timestamp(d.get("startTime")))
+        sess.record_ts(parse_timestamp(d.get("lastUpdated")))
+        msgs = d.get("messages")
+        if isinstance(msgs, list):
+            for m in msgs:
+                if not isinstance(m, dict):
+                    continue
+                sess.record_ts(parse_timestamp(m.get("timestamp")))
+                mtype = m.get("type")
+                model = sanitize_model_name(m.get("model"))
+                if mtype == "user":
+                    sess.add_turn("user")
+                elif mtype == "gemini":
+                    sess.add_turn("assistant", model)
+                tok = m.get("tokens")
+                if isinstance(tok, dict):
+                    out = _as_int(tok.get("output")) + _as_int(tok.get("thoughts")) + _as_int(tok.get("tool"))
+                    sess.add_usage(
+                        model,
+                        inp=_as_int(tok.get("input")),
+                        out=out,
+                        cache_read=_as_int(tok.get("cached")),
+                        input_includes_cache=True,
+                    )
+                tcs = m.get("toolCalls")
+                if isinstance(tcs, list):
+                    for tc in tcs:
+                        if isinstance(tc, dict):
+                            sess.add_tool(tc.get("name"))
+        if sess.started_at is None:
+            sess.record_ts(mtime_utc(fp))
+        sessions_map[sid] = sess
+
+    sessions = list(sessions_map.values())
+    return AdapterResult(sessions=sessions, files_scanned=files_scanned, status=_status_from(sessions, files_scanned))
+
+
+@register_adapter(
+    "copilot_cli",
+    "GitHub Copilot CLI",
+    tokens=True,
+    cache_tokens=True,
+    models=True,
+    tools=True,
+    projects=True,
+)
+def collect_copilot_cli(ctx: AdapterContext) -> AdapterResult:
+    state_dir = ctx.home / ".copilot" / "session-state"
+    if not state_dir.is_dir():
+        return AdapterResult(status="not_found")
+
+    sessions: list[SessionRecord] = []
+    files_scanned = 0
+
+    for sess_dir in state_dir.iterdir():
+        if not sess_dir.is_dir():
+            continue
+        events_fp = sess_dir / "events.jsonl"
+        if not events_fp.is_file():
+            continue
+        files_scanned += 1
+        sess = SessionRecord(harness="copilot_cli", session_key=sess_dir.name)
+        seen_usage_ids: set[str] = set()
+        has_usage_record = False
+        fallback_output_records: list[tuple[str | None, int]] = []
+        exec_tools: list[str] = []
+        req_tools: list[str] = []
+        selected_model: str | None = None
+
+        for obj in iter_jsonl(events_fp):
+            sess.record_ts(parse_timestamp(obj.get("timestamp")))
+            etype = obj.get("type")
+            data = obj.get("data")
+            if not isinstance(data, dict):
+                continue
+
+            if etype == "session.start":
+                if isinstance(data.get("sessionId"), str):
+                    sess.session_key = data["sessionId"]
+                sess.record_ts(parse_timestamp(data.get("startTime")))
+                selected_model = sanitize_model_name(data.get("selectedModel")) or selected_model
+                c = data.get("context")
+                if isinstance(c, dict):
+                    if sess.project_hash is None:
+                        sess.project_hash = ctx.hasher.hash(c.get("cwd") or c.get("repository"))
+                    if sess.candidate_repo is None and c.get("cwd"):
+                        sess.candidate_repo = ctx.git_resolver.resolve_cwd(c.get("cwd"))
+            elif etype == "user.message":
+                sess.add_turn("user")
+            elif etype == "assistant.message":
+                m = sanitize_model_name(data.get("model")) or selected_model
+                sess.add_turn("assistant", m)
+                out_tok = _as_int(data.get("outputTokens"))
+                if out_tok > 0:
+                    fallback_output_records.append((m, out_tok))
+                trs = data.get("toolRequests")
+                if isinstance(trs, list):
+                    for tr in trs:
+                        if isinstance(tr, dict) and isinstance(tr.get("name"), str):
+                            req_tools.append(tr["name"])
+            elif etype == "tool.execution_start":
+                tname = data.get("toolName")
+                if isinstance(tname, str):
+                    exec_tools.append(tname)
+            elif etype == "session.usage_record":
+                u = data.get("usage")
+                if not isinstance(u, dict):
+                    continue
+                acct = u.get("accounting")
+                uid = acct.get("usageId") if isinstance(acct, dict) else None
+                if isinstance(uid, str) and uid:
+                    if uid in seen_usage_ids:
+                        continue
+                    seen_usage_ids.add(uid)
+                has_usage_record = True
+                m = sanitize_model_name(u.get("model")) or selected_model
+                sess.add_usage(
+                    m,
+                    inp=_as_int(u.get("inputTokens")),
+                    out=_as_int(u.get("outputTokens")),
+                    cache_read=_as_int(u.get("cacheReadTokens")),
+                    cache_write=_as_int(u.get("cacheWriteTokens")),
+                    input_includes_cache=True,
+                )
+
+        if not has_usage_record:
+            for m, out_tok in fallback_output_records:
+                sess.add_usage(m, out=out_tok)
+
+        for tname in (exec_tools if exec_tools else req_tools):
+            sess.add_tool(tname)
+
+        # Fallback project hash / cwd from workspace.yaml if needed
+        ws_yaml = sess_dir / "workspace.yaml"
+        if (sess.project_hash is None or sess.candidate_repo is None) and ws_yaml.is_file():
+            try:
+                for line in ws_yaml.read_text(encoding="utf-8", errors="ignore").splitlines():
+                    if line.startswith("cwd:"):
+                        _, _, val = line.partition(":")
+                        val = val.strip().strip("'\"")
+                        if sess.project_hash is None:
+                            sess.project_hash = ctx.hasher.hash(val)
+                        if sess.candidate_repo is None:
+                            sess.candidate_repo = ctx.git_resolver.resolve_cwd(val)
+                    elif line.startswith("repository:") and sess.project_hash is None:
+                        _, _, val = line.partition(":")
+                        val = val.strip().strip("'\"")
+                        sess.project_hash = ctx.hasher.hash(val)
+            except OSError:
+                pass
+
+        if sess.started_at is None:
+            sess.record_ts(mtime_utc(events_fp))
+        if sess.has_turns or sess.tokens.has_usage or sess.started_at is not None:
+            sessions.append(sess)
+
+    return AdapterResult(sessions=sessions, files_scanned=files_scanned, status=_status_from(sessions, files_scanned))
+
+
+def _parse_vscode_request_item(
+    sess: SessionRecord,
+    req: dict[str, Any],
+    seen_reqs: set[str],
+) -> None:
+    req_id = req.get("requestId") or req.get("modelMessageId")
+    if isinstance(req_id, str) and req_id:
+        if req_id in seen_reqs:
+            return
+        seen_reqs.add(req_id)
+    sess.record_ts(parse_timestamp(req.get("timestamp")))
+    sess.record_ts(parse_timestamp(req.get("responseTimestamp")))
+    model = sanitize_model_name(req.get("modelId"))
+    res = req.get("result")
+    meta = res.get("metadata") if isinstance(res, dict) else None
+    if isinstance(meta, dict):
+        model = sanitize_model_name(meta.get("resolvedModel")) or model
+        p_tok = _as_int(meta.get("promptTokens"))
+        o_tok = _as_int(meta.get("outputTokens"))
+        if p_tok or o_tok:
+            sess.add_usage(model, inp=p_tok, out=o_tok)
+        rounds = meta.get("toolCallRounds")
+        if isinstance(rounds, list):
+            for rnd in rounds:
+                if isinstance(rnd, dict):
+                    tcs = rnd.get("toolCalls")
+                    if isinstance(tcs, list):
+                        for tc in tcs:
+                            if isinstance(tc, dict):
+                                sess.add_tool(tc.get("name"))
+    sess.add_turn("user")
+    if model or isinstance(res, dict):
+        sess.add_turn("assistant", model)
+
+
+@register_adapter(
+    "vscode_copilot",
+    "VS Code Copilot",
+    tokens=True,
+    cache_tokens=False,
+    models=True,
+    tools=True,
+    projects=True,
+)
+def collect_vscode_copilot(ctx: AdapterContext) -> AdapterResult:
+    app = ctx.appdata()
+    if app is None:
+        return AdapterResult(status="not_found")
+
+    roots = [
+        app / "Code" / "User" / "workspaceStorage",
+        app / "Code - Insiders" / "User" / "workspaceStorage",
+        app / "VSCodium" / "User" / "workspaceStorage",
+    ]
+    existing = [r for r in roots if r.is_dir()]
+    if not existing:
+        return AdapterResult(status="not_found")
+
+    sessions_map: dict[str, SessionRecord] = {}
+    seen_reqs: set[str] = set()
+    files_scanned = 0
+
+    for root in existing:
+        for fp in root.glob("*/chatSessions/*.jsonl"):
+            files_scanned += 1
+            proj_hash = ctx.hasher.hash(fp.parent.parent.name)
+            sess: SessionRecord | None = None
+            try:
+                fh_ctx = fp.open("r", encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            with fh_ctx as fh:
+                for line in fh:
+                    s = line.strip()
+                    if not s.startswith("{"):
+                        continue
+                    if not ("creationDate" in s or "request" in s or "metadata" in s or '"kind":0' in s or '"kind": 0' in s):
+                        continue
+                    try:
+                        obj = json.loads(s)
+                    except json.JSONDecodeError:
+                        continue
+                    if not isinstance(obj, dict):
+                        continue
+                    kind = obj.get("kind")
+                    v = obj.get("v")
+                    if kind == 0 and isinstance(v, dict):
+                        sid = str(v.get("sessionId") or fp.stem)
+                        sess = sessions_map.setdefault(
+                            sid, SessionRecord(harness="vscode_copilot", session_key=sid, project_hash=proj_hash)
+                        )
+                        sess.record_ts(parse_timestamp(v.get("creationDate")))
+                        reqs = v.get("requests")
+                        if isinstance(reqs, list):
+                            for req in reqs:
+                                if isinstance(req, dict):
+                                    _parse_vscode_request_item(sess, req, seen_reqs)
+                    elif isinstance(v, dict):
+                        if sess is None:
+                            sess = sessions_map.setdefault(
+                                fp.stem, SessionRecord(harness="vscode_copilot", session_key=fp.stem, project_hash=proj_hash)
+                            )
+                        if "requestId" in v or "timestamp" in v or "modelId" in v:
+                            _parse_vscode_request_item(sess, v, seen_reqs)
+                        elif "metadata" in v and isinstance(v.get("metadata"), dict):
+                            meta = v["metadata"]
+                            m = sanitize_model_name(meta.get("resolvedModel"))
+                            p_tok = _as_int(meta.get("promptTokens"))
+                            o_tok = _as_int(meta.get("outputTokens"))
+                            rid = meta.get("modelMessageId") or meta.get("responseId")
+                            if (p_tok or o_tok) and (not isinstance(rid, str) or rid not in seen_reqs):
+                                if isinstance(rid, str):
+                                    seen_reqs.add(rid)
+                                sess.add_usage(m, inp=p_tok, out=o_tok)
+                    elif isinstance(v, list) and obj.get("k") == ["requests"]:
+                        if sess is None:
+                            sess = sessions_map.setdefault(
+                                fp.stem, SessionRecord(harness="vscode_copilot", session_key=fp.stem, project_hash=proj_hash)
+                            )
+                        for item in v:
+                            if isinstance(item, dict):
+                                _parse_vscode_request_item(sess, item, seen_reqs)
+            if sess is not None and sess.started_at is None:
+                sess.record_ts(mtime_utc(fp))
+
+        for fp in root.glob("*/chatSessions/*.json"):
+            files_scanned += 1
+            d = read_json_safe(fp)
+            if not isinstance(d, dict):
+                continue
+            sid = str(d.get("sessionId") or fp.stem)
+            if sid in sessions_map:
+                continue
+            proj_hash = ctx.hasher.hash(fp.parent.parent.name)
+            sess = SessionRecord(harness="vscode_copilot", session_key=sid, project_hash=proj_hash)
+            sess.record_ts(parse_timestamp(d.get("creationDate")))
+            reqs = d.get("requests")
+            if isinstance(reqs, list):
+                for req in reqs:
+                    if isinstance(req, dict):
+                        _parse_vscode_request_item(sess, req, seen_reqs)
+            if sess.started_at is None:
+                sess.record_ts(mtime_utc(fp))
+            sessions_map[sid] = sess
+
+    sessions = list(sessions_map.values())
+    return AdapterResult(sessions=sessions, files_scanned=files_scanned, status=_status_from(sessions, files_scanned))
+
+
+@register_adapter(
+    "cursor",
+    "Cursor",
+    tokens=True,
+    cache_tokens=False,
+    models=True,
+    tools=True,
+    projects=True,
+)
+def collect_cursor(ctx: AdapterContext) -> AdapterResult:
+    app = ctx.appdata()
+    dot_cursor = ctx.home / ".cursor"
+    vscdb_paths: list[Path] = []
+    if app:
+        g_db = app / "Cursor" / "User" / "globalStorage" / "state.vscdb"
+        if g_db.is_file():
+            vscdb_paths.append(g_db)
+        ws_dir = app / "Cursor" / "User" / "workspaceStorage"
+        if ws_dir.is_dir():
+            vscdb_paths.extend(ws_dir.glob("*/state.vscdb"))
+
+    chat_dbs = list((dot_cursor / "chats").glob("*/*/store.db")) if (dot_cursor / "chats").is_dir() else []
+    tracking_db = dot_cursor / "ai-tracking" / "ai-code-tracking.db"
+    transcripts = list((dot_cursor / "projects").glob("*/agent-transcripts/*/*.jsonl")) if (dot_cursor / "projects").is_dir() else []
+
+    if not (vscdb_paths or chat_dbs or tracking_db.is_file() or transcripts):
+        return AdapterResult(status="not_found")
+
+    sessions_map: dict[str, SessionRecord] = {}
+    files_scanned = 0
+
+    for dbp in vscdb_paths:
+        files_scanned += 1
+        proj_hash = ctx.hasher.hash(dbp.parent.name) if dbp.parent.parent.name == "workspaceStorage" else None
+        try:
+            with open_sqlite_copy(dbp) as conn:
+                tables = sqlite_tables(conn)
+                if "cursorDiskKV" in tables:
+                    for key, raw in conn.execute(
+                        "SELECT key, value FROM cursorDiskKV WHERE key LIKE 'composerData:%'"
+                    ):
+                        cid = str(key).split(":", 1)[1]
+                        try:
+                            val = json.loads(raw) if isinstance(raw, str) else {}
+                        except json.JSONDecodeError:
+                            val = {}
+                        if not isinstance(val, dict):
+                            continue
+                        sess = sessions_map.setdefault(
+                            cid, SessionRecord(harness="cursor", session_key=cid, project_hash=proj_hash)
+                        )
+                        sess.record_ts(parse_timestamp(val.get("createdAt")))
+                        sess.record_ts(parse_timestamp(val.get("lastUpdatedAt")))
+                        mc = val.get("modelConfig")
+                        if isinstance(mc, dict):
+                            m = sanitize_model_name(mc.get("modelName"))
+                            if m:
+                                sess.model_turns[m] += 0
+
+                    for key, raw in conn.execute(
+                        "SELECT key, value FROM cursorDiskKV WHERE key LIKE 'bubbleId:%'"
+                    ):
+                        parts = str(key).split(":", 2)
+                        if len(parts) < 2:
+                            continue
+                        cid = parts[1]
+                        try:
+                            val = json.loads(raw) if isinstance(raw, str) else {}
+                        except json.JSONDecodeError:
+                            continue
+                        if not isinstance(val, dict):
+                            continue
+                        sess = sessions_map.setdefault(
+                            cid, SessionRecord(harness="cursor", session_key=cid, project_hash=proj_hash)
+                        )
+                        sess.record_ts(parse_timestamp(val.get("createdAt")))
+                        btype = val.get("type")
+                        mi = val.get("modelInfo")
+                        model = sanitize_model_name(mi.get("modelName")) if isinstance(mi, dict) else None
+                        if btype == 1:
+                            sess.add_turn("user")
+                        elif btype == 2:
+                            sess.add_turn("assistant", model)
+                        tc = val.get("tokenCount")
+                        if isinstance(tc, dict):
+                            sess.add_usage(
+                                model,
+                                inp=_as_int(tc.get("inputTokens")),
+                                out=_as_int(tc.get("outputTokens")),
+                            )
+                        tfd = val.get("toolFormerData")
+                        if isinstance(tfd, dict):
+                            sess.add_tool(tfd.get("name"))
+        except (OSError, sqlite3.Error):
+            continue
+
+    for cdb in chat_dbs:
+        files_scanned += 1
+        proj_hash = ctx.hasher.hash(cdb.parent.parent.name)
+        try:
+            with open_sqlite_copy(cdb) as conn:
+                if "meta" not in sqlite_tables(conn):
+                    continue
+                row = conn.execute("SELECT value FROM meta WHERE key='0' LIMIT 1").fetchone()
+                if not row or not row[0]:
+                    continue
+                raw_val = row[0]
+                if isinstance(raw_val, bytes):
+                    raw_val = raw_val.decode("utf-8", errors="ignore")
+                decoded = bytes.fromhex(raw_val).decode("utf-8", errors="ignore") if re.fullmatch(r"[0-9a-fA-F]+", str(raw_val)) else str(raw_val)
+                meta = json.loads(decoded)
+                if not isinstance(meta, dict):
+                    continue
+                aid = str(meta.get("agentId") or cdb.parent.name)
+                sess = sessions_map.setdefault(
+                    aid, SessionRecord(harness="cursor", session_key=aid, project_hash=proj_hash)
+                )
+                sess.record_ts(parse_timestamp(meta.get("createdAt")))
+                if sess.started_at is None:
+                    sess.record_ts(mtime_utc(cdb))
+        except (OSError, sqlite3.Error, ValueError):
+            continue
+
+    if tracking_db.is_file():
+        files_scanned += 1
+        try:
+            with open_sqlite_copy(tracking_db) as conn:
+                tables = sqlite_tables(conn)
+                if "conversation_summaries" in tables:
+                    for cid, model_raw, upd in conn.execute(
+                        "SELECT conversationId, model, updatedAt FROM conversation_summaries"
+                    ):
+                        if not cid:
+                            continue
+                        sid = str(cid)
+                        sess = sessions_map.setdefault(sid, SessionRecord(harness="cursor", session_key=sid))
+                        sess.record_ts(parse_timestamp(upd))
+                        m = sanitize_model_name(model_raw)
+                        if m and m not in sess.model_turns:
+                            sess.model_turns[m] += 1
+                if "ai_code_hashes" in tables:
+                    for cid, ts_min, ts_max, model_raw in conn.execute(
+                        "SELECT conversationId, MIN(timestamp), MAX(timestamp), MAX(model) "
+                        "FROM ai_code_hashes WHERE conversationId IS NOT NULL GROUP BY conversationId"
+                    ):
+                        sid = str(cid)
+                        sess = sessions_map.setdefault(sid, SessionRecord(harness="cursor", session_key=sid))
+                        sess.record_ts(parse_timestamp(ts_min))
+                        sess.record_ts(parse_timestamp(ts_max))
+                        m = sanitize_model_name(model_raw)
+                        if m and m not in sess.model_turns:
+                            sess.model_turns[m] += 1
+        except (OSError, sqlite3.Error):
+            pass
+
+    for fp in transcripts:
+        files_scanned += 1
+        sid = fp.stem if fp.stem != "transcript" else fp.parent.name
+        proj_hash = ctx.hasher.hash(fp.parent.parent.parent.name)
+        sess = sessions_map.setdefault(
+            sid, SessionRecord(harness="cursor", session_key=sid, project_hash=proj_hash)
+        )
+        if not sess.has_turns:
+            for obj in iter_jsonl(fp):
+                role = obj.get("role")
+                if role in ("user", "assistant"):
+                    sess.add_turn(role)
+        if sess.started_at is None:
+            sess.record_ts(mtime_utc(fp))
+
+    sessions = list(sessions_map.values())
+    return AdapterResult(sessions=sessions, files_scanned=files_scanned, status=_status_from(sessions, files_scanned))
+
+
+@register_adapter(
+    "kimi",
+    "Kimi",
+    tokens=True,
+    cache_tokens=True,
+    models=True,
+    tools=True,
+    projects=True,
+)
+def collect_kimi(ctx: AdapterContext) -> AdapterResult:
+    sessions_root = ctx.home / ".kimi" / "sessions"
+    if not sessions_root.is_dir():
+        return AdapterResult(status="not_found")
+
+    sessions: list[SessionRecord] = []
+    files_scanned = 0
+
+    for wire_fp in sessions_root.glob("*/*/wire.jsonl"):
+        files_scanned += 1
+        sess_dir = wire_fp.parent
+        proj_hash = ctx.hasher.hash(sess_dir.parent.name)
+        sess = SessionRecord(harness="kimi", session_key=sess_dir.name, project_hash=proj_hash)
+
+        state_model: str | None = None
+        state_fp = sess_dir / "state.json"
+        if state_fp.is_file():
+            st = read_json_safe(state_fp)
+            if isinstance(st, dict):
+                state_model = sanitize_model_name(st.get("model") or st.get("model_name"))
+
+        # Deduplicate StatusUpdate by message_id (keep max/latest)
+        msg_usage: dict[str, tuple[int, int, int, int]] = {}
+        anon_usage: list[tuple[int, int, int, int]] = []
+
+        for obj in iter_jsonl(wire_fp):
+            sess.record_ts(parse_timestamp(obj.get("timestamp")))
+            msg = obj.get("message")
+            if not isinstance(msg, dict):
+                continue
+            mtype = msg.get("type")
+            payload = msg.get("payload")
+            if mtype == "TurnBegin":
+                sess.add_turn("user")
+            elif mtype == "StepBegin":
+                sess.add_turn("assistant", state_model)
+            elif mtype == "ToolCall" and isinstance(payload, dict):
+                fn = payload.get("function")
+                if isinstance(fn, dict):
+                    sess.add_tool(fn.get("name"))
+            elif mtype == "StatusUpdate" and isinstance(payload, dict):
+                tu = payload.get("token_usage")
+                if isinstance(tu, dict):
+                    vals = (
+                        _as_int(tu.get("input_other")),
+                        _as_int(tu.get("output")),
+                        _as_int(tu.get("input_cache_read")),
+                        _as_int(tu.get("input_cache_creation")),
+                    )
+                    mid = payload.get("message_id")
+                    if isinstance(mid, str) and mid:
+                        prev = msg_usage.get(mid)
+                        if prev is None:
+                            msg_usage[mid] = vals
+                        else:
+                            msg_usage[mid] = (
+                                max(prev[0], vals[0]),
+                                max(prev[1], vals[1]),
+                                max(prev[2], vals[2]),
+                                max(prev[3], vals[3]),
+                            )
+                    else:
+                        anon_usage.append(vals)
+
+        for inp, out, cr, cw in list(msg_usage.values()) + anon_usage:
+            sess.add_usage(state_model, inp=inp, out=out, cache_read=cr, cache_write=cw)
+
+        if sess.started_at is None:
+            sess.record_ts(mtime_utc(wire_fp))
+        if sess.has_turns or sess.tokens.has_usage or sess.started_at is not None:
+            sessions.append(sess)
+
+    return AdapterResult(sessions=sessions, files_scanned=files_scanned, status=_status_from(sessions, files_scanned))
+
+
+@register_adapter(
+    "grok",
+    "Grok",
+    tokens=True,
+    cache_tokens=True,
+    models=True,
+    tools=True,
+    projects=True,
+)
+def collect_grok(ctx: AdapterContext) -> AdapterResult:
+    base = Path(ctx.env["GROK_HOME"]) if ctx.env.get("GROK_HOME") else ctx.home / ".grok"
+    sess_root = base / "sessions"
+    if not sess_root.is_dir():
+        return AdapterResult(status="not_found")
+
+    sessions: list[SessionRecord] = []
+    files_scanned = 0
+
+    for agent_dir in sess_root.iterdir():
+        if not agent_dir.is_dir():
+            continue
+        for sess_dir in agent_dir.iterdir():
+            if not sess_dir.is_dir():
+                continue
+            sum_fp = sess_dir / "summary.json"
+            usage_fp = sess_dir / "usage.json"
+            sig_fp = sess_dir / "signals.json"
+            events_fp = sess_dir / "events.jsonl"
+            if not (sum_fp.is_file() or usage_fp.is_file() or sig_fp.is_file() or events_fp.is_file()):
+                continue
+
+            sess = SessionRecord(harness="grok", session_key=sess_dir.name)
+            primary_model: str | None = None
+
+            if sum_fp.is_file():
+                files_scanned += 1
+                sd = read_json_safe(sum_fp)
+                if isinstance(sd, dict):
+                    info = sd.get("info") if isinstance(sd.get("info"), dict) else {}
+                    if isinstance(info.get("id"), str):
+                        sess.session_key = info["id"]
+                    sess.project_hash = ctx.hasher.hash(info.get("cwd"))
+                    if info.get("cwd"):
+                        sess.candidate_repo = ctx.git_resolver.resolve_cwd(info.get("cwd"))
+                    sess.record_ts(parse_timestamp(sd.get("created_at")))
+                    sess.record_ts(parse_timestamp(sd.get("updated_at")))
+                    sess.record_ts(parse_timestamp(sd.get("last_active_at")))
+                    primary_model = sanitize_model_name(sd.get("current_model_id"))
+
+            if sig_fp.is_file():
+                files_scanned += 1
+                sg = read_json_safe(sig_fp)
+                if isinstance(sg, dict):
+                    primary_model = sanitize_model_name(sg.get("primaryModelId")) or primary_model
+                    u_cnt = _as_int(sg.get("userMessageCount"))
+                    a_cnt = _as_int(sg.get("assistantMessageCount"))
+                    t_cnt = _as_int(sg.get("turnCount"))
+                    if u_cnt or a_cnt:
+                        sess.has_turns = True
+                        sess.user_turns = u_cnt
+                        sess.assistant_turns = a_cnt
+                    elif t_cnt:
+                        sess.has_turns = True
+                        sess.user_turns = t_cnt
+                        sess.assistant_turns = t_cnt
+                    tools_used = sg.get("toolsUsed")
+                    if isinstance(tools_used, dict):
+                        for tname, cnt in tools_used.items():
+                            clean = sanitize_tool_name(tname)
+                            if clean:
+                                sess.tools[clean] += max(1, _as_int(cnt))
+                    elif isinstance(tools_used, list):
+                        for tname in tools_used:
+                            sess.add_tool(tname)
+
+            if usage_fp.is_file():
+                files_scanned += 1
+                ud = read_json_safe(usage_fp)
+                su = ud.get("session") if isinstance(ud, dict) and isinstance(ud.get("session"), dict) else None
+                if su:
+                    primary_model = sanitize_model_name(su.get("primaryModelId")) or primary_model
+                    mu = su.get("modelUsage")
+                    if isinstance(mu, dict) and mu:
+                        for m_raw, m_stats in mu.items():
+                            if not isinstance(m_stats, dict):
+                                continue
+                            m = sanitize_model_name(m_raw) or primary_model
+                            sess.add_usage(
+                                m,
+                                inp=_as_int(m_stats.get("inputTokens")),
+                                out=_as_int(m_stats.get("outputTokens")),
+                                cache_read=_as_int(m_stats.get("cachedReadTokens")),
+                                cache_write=_as_int(m_stats.get("cacheCreationTokens")),
+                                input_includes_cache=True,
+                            )
+                    else:
+                        sess.add_usage(
+                            primary_model,
+                            inp=_as_int(su.get("inputTokens")),
+                            out=_as_int(su.get("outputTokens")),
+                            cache_read=_as_int(su.get("cachedReadTokens")),
+                            cache_write=_as_int(su.get("cacheCreationTokens")),
+                            input_includes_cache=True,
+                        )
+                    if not sess.has_turns and _as_int(su.get("turnCount")) > 0:
+                        tc = _as_int(su.get("turnCount"))
+                        sess.has_turns = True
+                        sess.user_turns = tc
+                        sess.assistant_turns = tc
+
+            if events_fp.is_file() and (sess.started_at is None or (not sess.has_turns and not sess.tokens.has_usage)):
+                files_scanned += 1
+                for obj in iter_jsonl(events_fp):
+                    sess.record_ts(parse_timestamp(obj.get("ts") or obj.get("timestamp")))
+                    if obj.get("type") == "turn_started":
+                        m = sanitize_model_name(obj.get("model_id")) or primary_model
+                        if m:
+                            sess.model_turns[m] += 1
+
+            if primary_model and not sess.model_turns and sess.has_turns:
+                sess.model_turns[primary_model] = sess.assistant_turns or sess.user_turns
+
+            if sess.started_at is None:
+                for cand in (sum_fp, usage_fp, sig_fp, events_fp):
+                    if cand.is_file():
+                        sess.record_ts(mtime_utc(cand))
+                        break
+            if sess.started_at is not None or sess.tokens.has_usage or sess.has_turns:
+                sessions.append(sess)
+
+    return AdapterResult(sessions=sessions, files_scanned=files_scanned, status=_status_from(sessions, files_scanned))
+
+
+@register_adapter(
+    "minimax",
+    "MiniMax",
+    tokens=True,
+    cache_tokens=True,
+    models=False,
+    tools=False,
+    projects=False,
+)
+def collect_minimax(ctx: AdapterContext) -> AdapterResult:
+    sess_root = ctx.home / ".minimax" / "sessions"
+    if not sess_root.is_dir():
+        return AdapterResult(status="not_found")
+
+    sessions: list[SessionRecord] = []
+    files_scanned = 0
+
+    for fp in sess_root.rglob("events.jsonl"):
+        files_scanned += 1
+        sess = SessionRecord(harness="minimax", session_key=fp.parent.name)
+        for obj in iter_jsonl(fp):
+            sess.record_ts(parse_timestamp(obj.get("timestamp") or obj.get("ts")))
+            etype = obj.get("type")
+            if etype == "thread.started" and isinstance(obj.get("thread_id"), str):
+                sess.session_key = obj["thread_id"]
+            elif etype == "turn.started":
+                sess.add_turn("user")
+            elif etype == "turn.completed":
+                sess.add_turn("assistant")
+                u = obj.get("usage")
+                if isinstance(u, dict):
+                    sess.add_usage(
+                        None,
+                        inp=_as_int(u.get("input_tokens")),
+                        out=_as_int(u.get("output_tokens")),
+                        cache_read=_as_int(u.get("cached_input_tokens")),
+                        cache_write=_as_int(u.get("cache_write_input_tokens")),
+                        input_includes_cache=True,
+                    )
+        if sess.started_at is None:
+            sess.record_ts(mtime_utc(fp))
+        if sess.has_turns or sess.tokens.has_usage or sess.started_at is not None:
+            sessions.append(sess)
+
+    return AdapterResult(sessions=sessions, files_scanned=files_scanned, status=_status_from(sessions, files_scanned))
+
+
+@register_adapter(
+    "devin",
+    "Devin",
+    tokens=False,
+    cache_tokens=False,
+    models=True,
+    tools=True,
+    projects=True,
+)
+def collect_devin(ctx: AdapterContext) -> AdapterResult:
+    candidates: list[Path] = []
+    app = ctx.appdata()
+    if app:
+        candidates.append(app / "devin" / "cli" / "sessions.db")
+    candidates.append(ctx.xdg_config() / "devin" / "cli" / "sessions.db")
+    candidates.append(ctx.xdg_data() / "devin" / "cli" / "sessions.db")
+
+    db_path = next((p for p in dict.fromkeys(candidates) if p.is_file()), None)
+    if db_path is None:
+        return AdapterResult(status="not_found")
+
+    sessions_map: dict[str, SessionRecord] = {}
+    large_db = db_path.stat().st_size > 250 * 1024 * 1024
+    try:
+        with open_sqlite_copy(db_path) as conn:
+            tables = sqlite_tables(conn)
+            if "sessions" in tables:
+                cols = sqlite_columns(conn, "sessions")
+                wd_col = "working_directory" if "working_directory" in cols else None
+                model_col = "model" if "model" in cols else None
+                sel = "id, created_at, last_activity_at"
+                if wd_col:
+                    sel += f", {wd_col}"
+                if model_col:
+                    sel += f", {model_col}"
+                for row in conn.execute(f"SELECT {sel} FROM sessions"):
+                    sid = str(row[0])
+                    sess = SessionRecord(harness="devin", session_key=sid)
+                    sess.record_ts(parse_timestamp(row[1]))
+                    sess.record_ts(parse_timestamp(row[2]))
+                    idx = 3
+                    if wd_col:
+                        sess.project_hash = ctx.hasher.hash(row[idx])
+                        if row[idx]:
+                            sess.candidate_repo = ctx.git_resolver.resolve_cwd(row[idx])
+                        idx += 1
+                    if model_col:
+                        m = sanitize_model_name(row[idx])
+                        if m:
+                            sess.model_turns[m] += 0
+                    sessions_map[sid] = sess
+
+            if "message_nodes" in tables:
+                if large_db:
+                    # Index-only count per session_id avoids scanning multi-GB JSON blobs
+                    for sid_raw, cnt in conn.execute(
+                        "SELECT session_id, COUNT(*) FROM message_nodes GROUP BY session_id"
+                    ):
+                        sess = sessions_map.get(str(sid_raw))
+                        if sess is not None and cnt > 0:
+                            sess.has_turns = True
+                            sess.assistant_turns = cnt // 2
+                            sess.user_turns = cnt - sess.assistant_turns
+                else:
+                    for sid_raw, raw_cm, created_at in conn.execute(
+                        "SELECT session_id, chat_message, created_at FROM message_nodes"
+                    ):
+                        sid = str(sid_raw)
+                        sess = sessions_map.get(sid)
+                        if sess is None:
+                            continue
+                        sess.record_ts(parse_timestamp(created_at))
+                        try:
+                            cm = json.loads(raw_cm) if isinstance(raw_cm, str) else {}
+                        except json.JSONDecodeError:
+                            continue
+                        if isinstance(cm, dict):
+                            role = cm.get("role")
+                            if role in ("user", "assistant"):
+                                m = next(iter(sess.model_turns), None) if role == "assistant" else None
+                                sess.add_turn(role, m)
+
+            if "tool_call_state" in tables and not large_db:
+                for sid_raw, raw_tc in conn.execute("SELECT session_id, tool_call_json FROM tool_call_state"):
+                    sess = sessions_map.get(str(sid_raw))
+                    if sess is None:
+                        continue
+                    try:
+                        tc = json.loads(raw_tc) if isinstance(raw_tc, str) else {}
+                    except json.JSONDecodeError:
+                        continue
+                    if isinstance(tc, dict):
+                        meta = tc.get("_meta")
+                        tname = meta.get("cognition.ai/inferenceToolName") if isinstance(meta, dict) else None
+                        sess.add_tool(tname or tc.get("kind"))
+    except (OSError, sqlite3.Error) as exc:
+        return AdapterResult(files_scanned=1, status=safe_error_label(exc))
+
+    sessions = list(sessions_map.values())
+    return AdapterResult(sessions=sessions, files_scanned=1, status=_status_from(sessions, 1))
+
+
+@register_adapter(
+    "workbuddy",
+    "WorkBuddy",
+    tokens=False,
+    cache_tokens=False,
+    models=True,
+    tools=False,
+    projects=True,
+)
+def collect_workbuddy(ctx: AdapterContext) -> AdapterResult:
+    db_path = ctx.home / ".workbuddy" / "workbuddy.db"
+    if not db_path.is_file():
+        return AdapterResult(status="not_found")
+
+    sessions: list[SessionRecord] = []
+    try:
+        with open_sqlite_copy(db_path) as conn:
+            if "sessions" not in sqlite_tables(conn):
+                return AdapterResult(files_scanned=1, status="empty")
+            for sid_raw, cwd, model_raw, created, last_act in conn.execute(
+                "SELECT id, cwd, model, created_at, last_activity_at FROM sessions"
+            ):
+                sess = SessionRecord(
+                    harness="workbuddy",
+                    session_key=str(sid_raw),
+                    project_hash=ctx.hasher.hash(cwd),
+                    candidate_repo=ctx.git_resolver.resolve_cwd(cwd),
+                )
+                sess.record_ts(parse_timestamp(created))
+                sess.record_ts(parse_timestamp(last_act))
+                m = sanitize_model_name(model_raw)
+                if m:
+                    sess.model_turns[m] += 1
+                sessions.append(sess)
+    except (OSError, sqlite3.Error) as exc:
+        return AdapterResult(files_scanned=1, status=safe_error_label(exc))
+
+    return AdapterResult(sessions=sessions, files_scanned=1, status=_status_from(sessions, 1))
+
+
+@register_adapter(
+    "zcode",
+    "ZCode",
+    tokens=False,
+    cache_tokens=False,
+    models=True,
+    tools=False,
+    projects=True,
+)
+def collect_zcode(ctx: AdapterContext) -> AdapterResult:
+    db_path = ctx.home / ".zcode" / "v2" / "tasks-index.sqlite"
+    if not db_path.is_file():
+        return AdapterResult(status="not_found")
+
+    sessions: list[SessionRecord] = []
+    try:
+        with open_sqlite_copy(db_path) as conn:
+            if "tasks" not in sqlite_tables(conn):
+                return AdapterResult(files_scanned=1, status="empty")
+            cols = sqlite_columns(conn, "tasks")
+            deleted_filter = "WHERE COALESCE(deleted, 0) = 0" if "deleted" in cols else ""
+            for tid, ws_key, model_raw, c_at, u_at, cli_c, cli_u in conn.execute(
+                f"SELECT task_id, workspace_key, model, created_at, updated_at, cli_created_at, cli_updated_at FROM tasks {deleted_filter}"
+            ):
+                sess = SessionRecord(
+                    harness="zcode",
+                    session_key=str(tid),
+                    project_hash=ctx.hasher.hash(ws_key),
+                )
+                for ts in (c_at, u_at, cli_c, cli_u):
+                    sess.record_ts(parse_timestamp(ts))
+                m = sanitize_model_name(model_raw)
+                if m:
+                    sess.model_turns[m] += 1
+                sessions.append(sess)
+    except (OSError, sqlite3.Error) as exc:
+        return AdapterResult(files_scanned=1, status=safe_error_label(exc))
+
+    return AdapterResult(sessions=sessions, files_scanned=1, status=_status_from(sessions, 1))
+
+
+@register_adapter(
+    "trae_cn",
+    "Trae CN",
+    tokens=True,
+    cache_tokens=False,
+    models=True,
+    tools=True,
+    projects=True,
+)
+def collect_trae_cn(ctx: AdapterContext) -> AdapterResult:
+    app = ctx.appdata()
+    if app is None:
+        return AdapterResult(status="not_found")
+    trae_user = app / "Trae CN" / "User"
+    if not trae_user.is_dir():
+        return AdapterResult(status="not_found")
+
+    sessions_map: dict[str, SessionRecord] = {}
+    seen_reqs: set[str] = set()
+    files_scanned = 0
+
+    ws_dir = trae_user / "workspaceStorage"
+    if ws_dir.is_dir():
+        for fp in ws_dir.glob("*/chatSessions/*.json"):
+            files_scanned += 1
+            d = read_json_safe(fp)
+            if not isinstance(d, dict):
+                continue
+            sid = str(d.get("sessionId") or fp.stem)
+            sess = sessions_map.setdefault(
+                sid,
+                SessionRecord(harness="trae_cn", session_key=sid, project_hash=ctx.hasher.hash(fp.parent.parent.name)),
+            )
+            sess.record_ts(parse_timestamp(d.get("creationDate")))
+            reqs = d.get("requests")
+            if isinstance(reqs, list):
+                for req in reqs:
+                    if isinstance(req, dict):
+                        _parse_vscode_request_item(sess, req, seen_reqs)
+            if sess.started_at is None:
+                sess.record_ts(mtime_utc(fp))
+
+    g_db = trae_user / "globalStorage" / "state.vscdb"
+    if g_db.is_file():
+        files_scanned += 1
+        try:
+            with open_sqlite_copy(g_db) as conn:
+                if "ItemTable" in sqlite_tables(conn):
+                    row = conn.execute(
+                        "SELECT value FROM ItemTable WHERE key='chat.ChatSessionStore.index' LIMIT 1"
+                    ).fetchone()
+                    if row and row[0]:
+                        idx = json.loads(row[0])
+                        entries = idx.get("entries") if isinstance(idx, dict) else None
+                        if isinstance(entries, dict):
+                            for sid, entry in entries.items():
+                                if not isinstance(entry, dict):
+                                    continue
+                                sess = sessions_map.setdefault(
+                                    str(sid), SessionRecord(harness="trae_cn", session_key=str(sid))
+                                )
+                                sess.record_ts(parse_timestamp(entry.get("lastMessageDate") or entry.get("creationDate")))
+        except (OSError, sqlite3.Error, json.JSONDecodeError):
+            pass
+
+    sessions = list(sessions_map.values())
+    return AdapterResult(sessions=sessions, files_scanned=files_scanned, status=_status_from(sessions, files_scanned))
+
+
+def _decompress_zstd_lines(fp: Path) -> Iterator[dict[str, Any]] | None:
+    """Decompress a .zstd JSONL file using Python 3.14+ stdlib or zstd CLI."""
+    try:
+        import compression.zstd as zstd_mod  # type: ignore[import-not-found]
+
+        with zstd_mod.open(fp, mode="rt", encoding="utf-8", errors="replace") as fh:
+            lines = []
+            for line in fh:
+                s = line.strip()
+                if s.startswith("{"):
+                    try:
+                        obj = json.loads(s)
+                        if isinstance(obj, dict):
+                            lines.append(obj)
+                    except json.JSONDecodeError:
+                        continue
+            return iter(lines)
+    except ImportError:
+        pass
+
+    zstd_bin = shutil.which("zstd")
+    if not zstd_bin:
+        return None
+    try:
+        proc = subprocess.run(
+            [zstd_bin, "-dc", "--", str(fp)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=15,
+            check=False,
+        )
+        if proc.returncode != 0:
+            return None
+        lines = []
+        for line in proc.stdout.splitlines():
+            s = line.strip()
+            if s.startswith("{"):
+                try:
+                    obj = json.loads(s)
+                    if isinstance(obj, dict):
+                        lines.append(obj)
+                except json.JSONDecodeError:
+                    continue
+        return iter(lines)
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+@register_adapter(
+    "dsh",
+    "DeepSeek Harness (DSH)",
+    tokens=True,
+    cache_tokens=True,
+    models=True,
+    tools=True,
+    projects=True,
+)
+def collect_dsh(ctx: AdapterContext) -> AdapterResult:
+    sess_root = ctx.home / ".dsh" / "sessions"
+    if not sess_root.is_dir():
+        return AdapterResult(status="not_found")
+
+    zstd_files = list(sess_root.rglob("*.zstd"))
+    if not zstd_files:
+        return AdapterResult(status="empty")
+
+    can_decompress = False
+    try:
+        import compression.zstd  # type: ignore[import-not-found]  # noqa: F401
+
+        can_decompress = True
+    except ImportError:
+        can_decompress = shutil.which("zstd") is not None
+
+    sessions: list[SessionRecord] = []
+    files_scanned = 0
+
+    for fp in zstd_files:
+        files_scanned += 1
+        proj_hash = ctx.hasher.hash(fp.parent.parent.name)
+        sess = SessionRecord(harness="dsh", session_key=fp.parent.name, project_hash=proj_hash)
+        if can_decompress:
+            objs = _decompress_zstd_lines(fp)
+            if objs is not None:
+                for obj in objs:
+                    sess.record_ts(parse_timestamp(obj.get("timestamp") or obj.get("ts") or obj.get("created_at")))
+                    role = obj.get("role") or obj.get("type")
+                    m = sanitize_model_name(obj.get("model"))
+                    if role in ("user", "assistant"):
+                        sess.add_turn(role, m if role == "assistant" else None)
+                    u = obj.get("usage")
+                    if isinstance(u, dict):
+                        sess.add_usage(
+                            m,
+                            inp=_as_int(u.get("input_tokens") or u.get("prompt_tokens")),
+                            out=_as_int(u.get("output_tokens") or u.get("completion_tokens")),
+                            cache_read=_as_int(u.get("cache_read_input_tokens") or u.get("cached_tokens")),
+                            cache_write=_as_int(u.get("cache_creation_input_tokens")),
+                        )
+        if sess.started_at is None:
+            sess.record_ts(mtime_utc(fp))
+        if sess.started_at is not None:
+            sessions.append(sess)
+
+    status = "collected" if can_decompress else "partial_missing_zstd"
+    return AdapterResult(sessions=sessions, files_scanned=files_scanned, status=status)
+
+
+@register_adapter(
+    "antigravity",
+    "Antigravity",
+    tokens=False,
+    cache_tokens=False,
+    models=False,
+    tools=False,
+    projects=False,
+)
+def collect_antigravity(ctx: AdapterContext) -> AdapterResult:
+    ag_root = ctx.home / ".gemini" / "antigravity"
+    conv_dir = ag_root / "conversations"
+    brain_dir = ag_root / "brain"
+    if not conv_dir.is_dir() and not brain_dir.is_dir():
+        return AdapterResult(status="not_found")
+
+    sessions_map: dict[str, SessionRecord] = {}
+    files_scanned = 0
+
+    if brain_dir.is_dir():
+        for bdir in brain_dir.iterdir():
+            if not bdir.is_dir():
+                continue
+            sid = bdir.name
+            for mfp in bdir.glob("*.metadata.json"):
+                files_scanned += 1
+                md = read_json_safe(mfp)
+                if isinstance(md, dict) and md.get("updatedAt"):
+                    sess = sessions_map.setdefault(sid, SessionRecord(harness="antigravity", session_key=sid))
+                    sess.record_ts(parse_timestamp(md.get("updatedAt")))
+
+    if conv_dir.is_dir():
+        for dbp in conv_dir.glob("*.db"):
+            files_scanned += 1
+            sid = dbp.stem
+            sess = sessions_map.setdefault(sid, SessionRecord(harness="antigravity", session_key=sid))
+            try:
+                with open_sqlite_copy(dbp, prefer_direct_over_bytes=0) as conn:
+                    if "steps" in sqlite_tables(conn):
+                        cnt_row = conn.execute("SELECT COUNT(*) FROM steps").fetchone()
+                        steps_cnt = _as_int(cnt_row[0]) if cnt_row else 0
+                        if steps_cnt > 0:
+                            sess.has_turns = True
+                            sess.assistant_turns = steps_cnt
+            except (OSError, sqlite3.Error):
+                pass
+            if sess.started_at is None:
+                sess.record_ts(mtime_utc(dbp))
+
+    sessions = [s for s in sessions_map.values() if s.started_at is not None]
+    return AdapterResult(sessions=sessions, files_scanned=files_scanned, status=_status_from(sessions, files_scanned))
+
+
+def _collect_cline_family(ctx: AdapterContext, harness: str, ext_id: str) -> AdapterResult:
+    roots: list[Path] = []
+    app = ctx.appdata()
+    if app:
+        for ide in ("Code", "Code - Insiders", "Cursor", "Windsurf", "Trae"):
+            roots.append(app / ide / "User" / "globalStorage" / ext_id / "tasks")
+    existing = [r for r in roots if r.is_dir()]
+    if not existing:
+        return AdapterResult(status="not_found")
+
+    sessions: list[SessionRecord] = []
+    files_scanned = 0
+
+    for tasks_dir in existing:
+        for task_dir in tasks_dir.iterdir():
+            if not task_dir.is_dir():
+                continue
+            ui_fp = task_dir / "ui_messages.json"
+            hist_fp = task_dir / "api_conversation_history.json"
+            meta_fp = task_dir / "task_metadata.json"
+            if not (ui_fp.is_file() or hist_fp.is_file()):
+                continue
+
+            sess = SessionRecord(harness=harness, session_key=task_dir.name)
+            task_model: str | None = None
+
+            if meta_fp.is_file():
+                files_scanned += 1
+                md = read_json_safe(meta_fp)
+                if isinstance(md, dict):
+                    mu = md.get("model_usage")
+                    if isinstance(mu, list) and mu and isinstance(mu[0], dict):
+                        task_model = sanitize_model_name(mu[0].get("model_id") or mu[0].get("model"))
+
+            if ui_fp.is_file():
+                files_scanned += 1
+                ui_data = read_json_safe(ui_fp)
+                if isinstance(ui_data, list):
+                    for item in ui_data:
+                        if not isinstance(item, dict):
+                            continue
+                        sess.record_ts(parse_timestamp(item.get("ts")))
+                        if item.get("say") == "api_req_started" and isinstance(item.get("text"), str):
+                            try:
+                                req_info = json.loads(item["text"])
+                            except json.JSONDecodeError:
+                                continue
+                            if isinstance(req_info, dict):
+                                sess.add_usage(
+                                    task_model,
+                                    inp=_as_int(req_info.get("tokensIn")),
+                                    out=_as_int(req_info.get("tokensOut")),
+                                    cache_read=_as_int(req_info.get("cacheReads")),
+                                    cache_write=_as_int(req_info.get("cacheWrites")),
+                                )
+                                cost_val = _as_float(req_info.get("cost"))
+                                if cost_val and cost_val > 0:
+                                    sess.explicit_cost_usd = (sess.explicit_cost_usd or 0.0) + cost_val
+
+            if hist_fp.is_file():
+                files_scanned += 1
+                hist = read_json_safe(hist_fp)
+                if isinstance(hist, list):
+                    for msg in hist:
+                        if not isinstance(msg, dict):
+                            continue
+                        role = msg.get("role")
+                        if role in ("user", "assistant"):
+                            sess.add_turn(role, task_model if role == "assistant" else None)
+                        content = msg.get("content")
+                        if isinstance(content, list):
+                            for block in content:
+                                if isinstance(block, dict) and block.get("type") == "tool_use":
+                                    sess.add_tool(block.get("name"))
+
+            if sess.started_at is None:
+                sess.record_ts(mtime_utc(ui_fp if ui_fp.is_file() else hist_fp))
+            if sess.started_at is not None or sess.tokens.has_usage or sess.has_turns:
+                sessions.append(sess)
+
+    return AdapterResult(sessions=sessions, files_scanned=files_scanned, status=_status_from(sessions, files_scanned))
+
+
+@register_adapter(
+    "cline",
+    "Cline",
+    tokens=True,
+    cache_tokens=True,
+    models=True,
+    tools=True,
+    projects=False,
+)
+def collect_cline(ctx: AdapterContext) -> AdapterResult:
+    return _collect_cline_family(ctx, "cline", "saoudrizwan.claude-dev")
+
+
+@register_adapter(
+    "roo_code",
+    "Roo Code",
+    tokens=True,
+    cache_tokens=True,
+    models=True,
+    tools=True,
+    projects=False,
+)
+def collect_roo_code(ctx: AdapterContext) -> AdapterResult:
+    return _collect_cline_family(ctx, "roo_code", "rooveterinaryinc.roo-cline")
+
+
+@register_adapter(
+    "kilo_code",
+    "Kilo Code",
+    tokens=True,
+    cache_tokens=True,
+    models=True,
+    tools=True,
+    projects=False,
+)
+def collect_kilo_code(ctx: AdapterContext) -> AdapterResult:
+    return _collect_cline_family(ctx, "kilo_code", "kilocode.kilo-code")
+
+
+@register_adapter(
+    "pi",
+    "Pi",
+    tokens=True,
+    cache_tokens=True,
+    models=True,
+    tools=True,
+    projects=True,
+)
+def collect_pi(ctx: AdapterContext) -> AdapterResult:
+    pi_dir = Path(ctx.env["PI_AGENT_DIR"]) if ctx.env.get("PI_AGENT_DIR") else ctx.home / ".pi" / "agent"
+    sess_dir = pi_dir / "sessions"
+    if not sess_dir.is_dir():
+        return AdapterResult(status="not_found")
+
+    sessions: list[SessionRecord] = []
+    files_scanned = 0
+
+    for fp in sess_dir.rglob("*.jsonl"):
+        files_scanned += 1
+        proj_hash = ctx.hasher.hash(fp.parent.name)
+        sess = SessionRecord(harness="pi", session_key=fp.stem, project_hash=proj_hash)
+        for obj in iter_jsonl(fp):
+            sess.record_ts(parse_timestamp(obj.get("timestamp")))
+            if obj.get("type") == "session" and obj.get("cwd"):
+                sess.project_hash = ctx.hasher.hash(obj.get("cwd")) or sess.project_hash
+                if sess.candidate_repo is None:
+                    sess.candidate_repo = ctx.git_resolver.resolve_cwd(obj.get("cwd"))
+                continue
+            if obj.get("type") != "message":
+                continue
+            msg = obj.get("message")
+            if not isinstance(msg, dict):
+                continue
+            role = msg.get("role")
+            m = sanitize_model_name(msg.get("model"))
+            if role in ("user", "assistant"):
+                sess.add_turn(role, m if role == "assistant" else None)
+            u = msg.get("usage")
+            if isinstance(u, dict):
+                sess.add_usage(
+                    m,
+                    inp=_as_int(u.get("input")),
+                    out=_as_int(u.get("output")),
+                    cache_read=_as_int(u.get("cacheRead")),
+                    cache_write=_as_int(u.get("cacheWrite")),
+                )
+                c = u.get("cost")
+                if isinstance(c, dict):
+                    cv = _as_float(c.get("total"))
+                    if cv and cv > 0:
+                        sess.explicit_cost_usd = (sess.explicit_cost_usd or 0.0) + cv
+            content = msg.get("content")
+            if isinstance(content, list):
+                for item in content:
+                    if isinstance(item, dict) and item.get("type") == "toolCall":
+                        sess.add_tool(item.get("name"))
+        if sess.started_at is None:
+            sess.record_ts(mtime_utc(fp))
+        if sess.has_turns or sess.tokens.has_usage or sess.started_at is not None:
+            sessions.append(sess)
+
+    return AdapterResult(sessions=sessions, files_scanned=files_scanned, status=_status_from(sessions, files_scanned))
+
+
+@register_adapter(
+    "droid",
+    "Factory Droid",
+    tokens=True,
+    cache_tokens=True,
+    models=True,
+    tools=True,
+    projects=True,
+)
+def collect_droid(ctx: AdapterContext) -> AdapterResult:
+    roots = [ctx.home / ".factory" / "sessions", ctx.home / ".factory" / "projects"]
+    existing = [r for r in roots if r.is_dir()]
+    if not existing:
+        return AdapterResult(status="not_found")
+
+    sessions: list[SessionRecord] = []
+    files_scanned = 0
+
+    for root in existing:
+        for fp in root.rglob("*.jsonl"):
+            files_scanned += 1
+            proj_hash = ctx.hasher.hash(fp.parent.name) if root.name == "projects" else None
+            sess = SessionRecord(harness="droid", session_key=fp.stem, project_hash=proj_hash)
+            for obj in iter_jsonl(fp):
+                sess.record_ts(parse_timestamp(obj.get("timestamp") or obj.get("created_at")))
+                role = obj.get("role")
+                m = sanitize_model_name(obj.get("model"))
+                if role in ("user", "assistant"):
+                    sess.add_turn(role, m if role == "assistant" else None)
+                u = obj.get("usage")
+                if isinstance(u, dict):
+                    sess.add_usage(
+                        m,
+                        inp=_as_int(u.get("input_tokens") or u.get("input")),
+                        out=_as_int(u.get("output_tokens") or u.get("output")),
+                        cache_read=_as_int(u.get("cache_read_input_tokens") or u.get("cache_read")),
+                        cache_write=_as_int(u.get("cache_creation_input_tokens") or u.get("cache_write")),
+                    )
+            if sess.started_at is None:
+                sess.record_ts(mtime_utc(fp))
+            if sess.started_at is not None:
+                sessions.append(sess)
+
+    return AdapterResult(sessions=sessions, files_scanned=files_scanned, status=_status_from(sessions, files_scanned))
+
+
+@register_adapter(
+    "goose",
+    "Goose",
+    tokens=True,
+    cache_tokens=False,
+    models=True,
+    tools=False,
+    projects=True,
+)
+def collect_goose(ctx: AdapterContext) -> AdapterResult:
+    candidates: list[Path] = []
+    if ctx.platform_name == "windows":
+        for root in (ctx.appdata(), ctx.local_appdata()):
+            if root:
+                candidates.append(root / "Block" / "goose" / "data" / "sessions" / "sessions.db")
+    elif ctx.platform_name == "macos":
+        candidates.append(ctx.home / ".local" / "share" / "goose" / "sessions" / "sessions.db")
+        app = ctx.appdata()
+        if app:
+            candidates.append(app / "Block" / "goose" / "data" / "sessions" / "sessions.db")
+    else:
+        candidates.append(ctx.xdg_data() / "goose" / "sessions" / "sessions.db")
+
+    db_path = next((p for p in dict.fromkeys(candidates) if p.is_file()), None)
+    if db_path is not None:
+        sessions: list[SessionRecord] = []
+        try:
+            with open_sqlite_copy(db_path) as conn:
+                tables = sqlite_tables(conn)
+                if "sessions" in tables:
+                    cols = sqlite_columns(conn, "sessions")
+                    sel_cols = ["id"]
+                    for opt in ("created_at", "updated_at", "working_dir", "model", "total_tokens", "input_tokens", "output_tokens"):
+                        if opt in cols:
+                            sel_cols.append(opt)
+                    for row in conn.execute(f"SELECT {', '.join(sel_cols)} FROM sessions"):
+                        rec = dict(zip(sel_cols, row))
+                        sess = SessionRecord(harness="goose", session_key=str(rec["id"]))
+                        sess.record_ts(parse_timestamp(rec.get("created_at")))
+                        sess.record_ts(parse_timestamp(rec.get("updated_at")))
+                        sess.project_hash = ctx.hasher.hash(rec.get("working_dir"))
+                        if rec.get("working_dir"):
+                            sess.candidate_repo = ctx.git_resolver.resolve_cwd(rec.get("working_dir"))
+                        m = sanitize_model_name(rec.get("model"))
+                        if m:
+                            sess.model_turns[m] += 1
+                        inp = _as_int(rec.get("input_tokens"))
+                        out = _as_int(rec.get("output_tokens"))
+                        if inp or out:
+                            sess.add_usage(m, inp=inp, out=out)
+                        sessions.append(sess)
+        except (OSError, sqlite3.Error) as exc:
+            return AdapterResult(files_scanned=1, status=safe_error_label(exc))
+        return AdapterResult(sessions=sessions, files_scanned=1, status=_status_from(sessions, 1))
+
+    # Pre-v1.10 JSONL fallback
+    sess_dir = ctx.xdg_data() / "goose" / "sessions"
+    if not sess_dir.is_dir():
+        return AdapterResult(status="not_found")
+    sessions = []
+    files_scanned = 0
+    for fp in sess_dir.glob("*.jsonl"):
+        files_scanned += 1
+        sess = SessionRecord(harness="goose", session_key=fp.stem)
+        for obj in iter_jsonl(fp):
+            sess.record_ts(parse_timestamp(obj.get("created") or obj.get("timestamp")))
+            role = obj.get("role")
+            if role in ("user", "assistant"):
+                sess.add_turn(role)
+            if sess.project_hash is None:
+                sess.project_hash = ctx.hasher.hash(obj.get("working_dir"))
+            if sess.candidate_repo is None and obj.get("working_dir"):
+                sess.candidate_repo = ctx.git_resolver.resolve_cwd(obj.get("working_dir"))
+        if sess.started_at is None:
+            sess.record_ts(mtime_utc(fp))
+        if sess.started_at is not None:
+            sessions.append(sess)
+    return AdapterResult(sessions=sessions, files_scanned=files_scanned, status=_status_from(sessions, files_scanned))
+
+
+@register_adapter(
+    "windsurf",
+    "Windsurf",
+    tokens=False,
+    cache_tokens=False,
+    models=False,
+    tools=False,
+    projects=False,
+)
+def collect_windsurf(ctx: AdapterContext) -> AdapterResult:
+    cascade_dir = ctx.home / ".codeium" / "windsurf" / "cascade"
+    if not cascade_dir.is_dir():
+        return AdapterResult(status="not_found")
+
+    sessions: list[SessionRecord] = []
+    files_scanned = 0
+    for fp in cascade_dir.glob("*.pb"):
+        files_scanned += 1
+        dt = mtime_utc(fp)
+        if dt is not None:
+            sess = SessionRecord(harness="windsurf", session_key=fp.stem)
+            sess.record_ts(dt)
+            sessions.append(sess)
+
+    return AdapterResult(sessions=sessions, files_scanned=files_scanned, status=_status_from(sessions, files_scanned))
+
+
+@register_adapter(
+    "aider",
+    "Aider",
+    tokens=False,
+    cache_tokens=False,
+    models=False,
+    tools=False,
+    projects=False,
+)
+def collect_aider(ctx: AdapterContext) -> AdapterResult:
+    hist_fp = ctx.home / ".aider.chat.history.md"
+    if not hist_fp.is_file():
+        return AdapterResult(status="not_found")
+
+    header_re = re.compile(r"^#\s*aider chat started at\s+(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2})")
+    sessions: list[SessionRecord] = []
+    curr: SessionRecord | None = None
+    try:
+        with hist_fp.open("r", encoding="utf-8", errors="replace") as fh:
+            for idx, line in enumerate(fh):
+                m = header_re.match(line)
+                if m:
+                    # Aider writes local wall-clock time without tz; interpret in local_tz -> UTC
+                    try:
+                        naive = datetime.strptime(m.group(1), "%Y-%m-%d %H:%M:%S")
+                        dt = naive.replace(tzinfo=ctx.local_tz).astimezone(timezone.utc)
+                    except ValueError:
+                        dt = None
+                    curr = SessionRecord(harness="aider", session_key=f"aider-{idx}")
+                    curr.record_ts(dt)
+                    sessions.append(curr)
+                elif curr is not None and line.startswith("#### "):
+                    curr.add_turn("user")
+    except OSError as exc:
+        return AdapterResult(files_scanned=1, status=safe_error_label(exc))
+
+    return AdapterResult(sessions=sessions, files_scanned=1, status=_status_from(sessions, 1))
+
+
+@register_adapter(
+    "magpie_gateway",
+    "Magpie Gateway",
+    tokens=True,
+    cache_tokens=True,
+    models=True,
+    tools=False,
+    projects=False,
+    default_enabled=False,
+)
+def collect_magpie_gateway(ctx: AdapterContext) -> AdapterResult:
+    usage_fp = ctx.xdg_config() / "magpie" / "usage.jsonl"
+    if not usage_fp.is_file():
+        return AdapterResult(status="not_found")
+
+    # Group gateway calls by (local_date, agent) into synthetic daily agent sessions
+    grouped: dict[tuple[str, str], SessionRecord] = {}
+    seen_resp_ids: set[str] = set()
+
+    for obj in iter_jsonl(usage_fp):
+        dt = parse_timestamp(obj.get("t"))
+        if dt is None:
+            continue
+        rid = obj.get("response_id")
+        if isinstance(rid, str) and rid:
+            if rid in seen_resp_ids:
+                continue
+            seen_resp_ids.add(rid)
+        agent = str(obj.get("agent") or "unknown").strip() or "unknown"
+        local_day = dt.astimezone(ctx.local_tz).strftime("%Y-%m-%d")
+        key = (local_day, agent)
+        sess = grouped.get(key)
+        if sess is None:
+            sess = SessionRecord(harness="magpie_gateway", session_key=f"{local_day}:{agent}")
+            grouped[key] = sess
+        sess.record_ts(dt)
+        model = sanitize_model_name(obj.get("model"))
+        sess.add_turn("assistant", model)
+        sess.add_usage(
+            model,
+            inp=_as_int(obj.get("in")),
+            out=_as_int(obj.get("out")) + _as_int(obj.get("reasoning")),
+            cache_read=_as_int(obj.get("cache_read")),
+            input_includes_cache=True,
+        )
+
+    sessions = list(grouped.values())
+    return AdapterResult(sessions=sessions, files_scanned=1, status=_status_from(sessions, 1))
+
+
+# ---------------------------------------------------------------------------
+# Aggregation & stats.json builder
+# ---------------------------------------------------------------------------
+
+
+def _tokens_dict(tok: TokenUsage, *, allow_zero: bool = False) -> dict[str, int | None]:
+    if not tok.has_usage and not allow_zero:
+        return {"input": None, "output": None, "cache_read": None, "cache_write": None, "total": None}
+    return {
+        "input": tok.input,
+        "output": tok.output,
+        "cache_read": tok.cache_read,
+        "cache_write": tok.cache_write,
+        "total": tok.total,
+    }
+
+
+def _compute_streaks(sorted_dates: list[date], *, target_year: int | None, today: date) -> dict[str, Any]:
+    if not sorted_dates:
+        return {
+            "longest_days": 0,
+            "longest_start": None,
+            "longest_end": None,
+            "current_days": 0,
+            "current_start": None,
+            "current_end": None,
+        }
+
+    runs: list[tuple[date, date, int]] = []
+    run_start = sorted_dates[0]
+    prev = sorted_dates[0]
+    for d in sorted_dates[1:]:
+        if (d - prev).days == 1:
+            prev = d
+        else:
+            runs.append((run_start, prev, (prev - run_start).days + 1))
+            run_start = d
+            prev = d
+    runs.append((run_start, prev, (prev - run_start).days + 1))
+
+    longest = max(runs, key=lambda r: (r[2], r[1]))
+
+    current_days = 0
+    current_start: str | None = None
+    current_end: str | None = None
+    if target_year is None or target_year == today.year:
+        last_run = runs[-1]
+        if (today - last_run[1]).days <= 1:
+            current_start = last_run[0].isoformat()
+            current_end = last_run[1].isoformat()
+            current_days = last_run[2]
+
+    return {
+        "longest_days": longest[2],
+        "longest_start": longest[0].isoformat(),
+        "longest_end": longest[1].isoformat(),
+        "current_days": current_days,
+        "current_start": current_start,
+        "current_end": current_end,
+    }
+
+
+def _round_usd(val: float | None) -> float | None:
+    if val is None:
+        return None
+    return round(val, 2)
+
+
+def build_stats(
+    all_sessions: list[SessionRecord],
+    sources_discovered: list[dict[str, Any]],
+    *,
+    target_year: int | None,
+    platform_name: str,
+    local_tz: tzinfo,
+    now_utc: datetime | None = None,
+    offline: bool = False,
+    http_fetch: HttpFetchFn | None = None,
+) -> dict[str, Any]:
+    now = now_utc or datetime.now(timezone.utc)
+    today_local = now.astimezone(local_tz).date()
+
+    # Format timezone offset cleanly
+    offset = now.astimezone(local_tz).utcoffset() or timedelta(0)
+    total_mins = int(offset.total_seconds() // 60)
+    sign = "+" if total_mins >= 0 else "-"
+    abs_mins = abs(total_mins)
+    tz_label = f"UTC{sign}{abs_mins // 60:02d}:{abs_mins % 60:02d}"
+
+    matched: list[SessionRecord] = []
+    for s in all_sessions:
+        anchor = s.started_at or s.ended_at
+        if anchor is None:
+            continue
+        local_dt = anchor.astimezone(local_tz)
+        if target_year is not None and local_dt.year != target_year:
+            continue
+        matched.append(s)
+
+    # Update sessions_matched counts per harness in sources_discovered
+    matched_by_harness = Counter(s.harness for s in matched)
+    for src in sources_discovered:
+        src["sessions_matched"] = matched_by_harness.get(src["harness"], 0)
+
+    # Fail-closed unauthenticated verification of candidate public GitHub repos
+    candidate_repo_counts: Counter[str] = Counter(s.candidate_repo for s in matched if s.candidate_repo)
+    verified_public_repos = verify_public_github_repos(
+        candidate_repo_counts,
+        offline=offline,
+        http_fetch=http_fetch,
+    )
+    public_project_hashes: set[str] = set()
+    public_repo_aggs: dict[str, dict[str, Any]] = {}
+
+    # Totals & accumulators
+    total_tokens = TokenUsage()
+    sessions_with_usage = 0
+    sessions_with_turns = 0
+    total_user_turns = 0
+    total_assistant_turns = 0
+    total_duration = 0.0
+    sessions_with_duration = 0
+    total_usd = 0.0
+    priced_usage_sessions = 0
+
+    active_dates_set: set[date] = set()
+    monthly_buckets: dict[str, dict[str, Any]] = {}
+    daily_buckets: dict[str, dict[str, Any]] = {}
+    weekday_buckets = [
+        {"weekday": WEEKDAY_NAMES[i], "weekday_index": i, "sessions": 0, "turns": 0, "_has_turns": False, "tokens": TokenUsage()}
+        for i in range(7)
+    ]
+    hourly_buckets = [
+        {"hour": h, "sessions": 0, "turns": 0, "_has_turns": False, "tokens": TokenUsage()}
+        for h in range(24)
+    ]
+
+    harness_aggs: dict[str, dict[str, Any]] = {}
+    model_aggs: dict[str, dict[str, Any]] = {}
+    monthly_harness: dict[str, Counter[str]] = defaultdict(Counter)
+    monthly_model: dict[str, Counter[str]] = defaultdict(Counter)
+    tool_counts: Counter[str] = Counter()
+    project_sessions: Counter[str] = Counter()
+    sessions_with_project = 0
+
+    # Outliers & marathons
+    marathon_over_1h = 0
+    marathon_over_3h = 0
+    longest_session: tuple[float, SessionRecord] | None = None
+    latest_night: tuple[tuple[int, int], str, str, str, int, int] | None = None
+    earliest_morning: tuple[tuple[int, int], str, str, str] | None = None
+    max_tokens_sess: tuple[int, str, str, str | None] | None = None
+    max_turns_sess: tuple[int, str, str] | None = None
+    weekend_sessions = 0
+    night_owl_sessions = 0
+    early_bird_sessions = 0
+
+    for s in matched:
+        anchor = (s.started_at or s.ended_at).astimezone(local_tz)  # type: ignore[union-attr]
+        d_obj = anchor.date()
+        d_str = d_obj.isoformat()
+        m_str = anchor.strftime("%Y-%m")
+        wd_idx = anchor.weekday()
+        hr = anchor.hour
+        mn = anchor.minute
+        t_label = f"{hr:02d}:{mn:02d}"
+
+        active_dates_set.add(d_obj)
+        if wd_idx >= 5:
+            weekend_sessions += 1
+        if hr >= 22 or hr <= 4:
+            night_owl_sessions += 1
+        if 5 <= hr <= 8:
+            early_bird_sessions += 1
+
+        if hr >= NIGHT_START_HOUR or hr <= NIGHT_END_HOUR:
+            logical_hr = hr + 24 if hr <= NIGHT_END_HOUR else hr
+            night_key = (logical_hr, mn)
+            if latest_night is None or night_key > latest_night[0]:
+                latest_night = (night_key, t_label, d_str, s.harness, hr, mn)
+
+        if MORNING_START_HOUR <= hr <= MORNING_END_HOUR:
+            morn_key = (hr, mn)
+            if earliest_morning is None or morn_key < earliest_morning[0]:
+                earliest_morning = (morn_key, t_label, d_str, s.harness)
+
+        sturns = s.total_turns
+        if sturns is not None:
+            sessions_with_turns += 1
+            total_user_turns += s.user_turns
+            total_assistant_turns += s.assistant_turns
+            if max_turns_sess is None or sturns > max_turns_sess[0]:
+                max_turns_sess = (sturns, d_str, s.harness)
+
+        dur = s.duration_minutes()
+        if dur is not None:
+            sessions_with_duration += 1
+            total_duration += dur
+            if dur >= 60.0:
+                marathon_over_1h += 1
+            if dur >= 180.0:
+                marathon_over_3h += 1
+            if longest_session is None or dur > longest_session[0]:
+                longest_session = (dur, s)
+
+        if s.tokens.has_usage:
+            sessions_with_usage += 1
+            total_tokens.merge(s.tokens)
+            primary_m = (
+                max(s.model_tokens.items(), key=lambda kv: kv[1].total)[0]
+                if s.model_tokens
+                else (s.model_turns.most_common(1)[0][0] if s.model_turns else None)
+            )
+            if max_tokens_sess is None or s.tokens.total > max_tokens_sess[0]:
+                max_tokens_sess = (s.tokens.total, d_str, s.harness, primary_m)
+
+        s_usd = estimate_session_usd(s)
+        if s_usd is not None:
+            total_usd += s_usd
+            if s.tokens.has_usage:
+                priced_usage_sessions += 1
+
+        # Temporal buckets
+        mb = monthly_buckets.setdefault(
+            m_str,
+            {"month": m_str, "sessions": 0, "turns": 0, "_has_turns": False, "dates": set(), "tokens": TokenUsage(), "usd": 0.0, "has_usd": False},
+        )
+        mb["sessions"] += 1
+        mb["dates"].add(d_obj)
+        if sturns is not None:
+            mb["turns"] += sturns
+            mb["_has_turns"] = True
+        mb["tokens"].merge(s.tokens)
+        if s_usd is not None:
+            mb["usd"] += s_usd
+            mb["has_usd"] = True
+
+        db = daily_buckets.setdefault(
+            d_str,
+            {"date": d_str, "sessions": 0, "turns": 0, "_has_turns": False, "tokens": TokenUsage()},
+        )
+        db["sessions"] += 1
+        if sturns is not None:
+            db["turns"] += sturns
+            db["_has_turns"] = True
+        db["tokens"].merge(s.tokens)
+
+        wb = weekday_buckets[wd_idx]
+        wb["sessions"] += 1
+        if sturns is not None:
+            wb["turns"] += sturns
+            wb["_has_turns"] = True
+        wb["tokens"].merge(s.tokens)
+
+        hb = hourly_buckets[hr]
+        hb["sessions"] += 1
+        if sturns is not None:
+            hb["turns"] += sturns
+            hb["_has_turns"] = True
+        hb["tokens"].merge(s.tokens)
+
+        # Harness aggregation
+        ha = harness_aggs.setdefault(
+            s.harness,
+            {
+                "harness": s.harness,
+                "display_name": ADAPTER_REGISTRY[s.harness].display_name if s.harness in ADAPTER_REGISTRY else s.harness,
+                "sessions": 0,
+                "turns": 0,
+                "has_turns": False,
+                "dates": set(),
+                "tokens": TokenUsage(),
+                "usd": 0.0,
+                "has_usd": False,
+                "models": defaultdict(lambda: {"sessions": 0, "tokens": TokenUsage()}),
+            },
+        )
+        ha["sessions"] += 1
+        ha["dates"].add(d_obj)
+        if sturns is not None:
+            ha["turns"] += sturns
+            ha["has_turns"] = True
+        ha["tokens"].merge(s.tokens)
+        if s_usd is not None:
+            ha["usd"] += s_usd
+            ha["has_usd"] = True
+        monthly_harness[m_str][s.harness] += 1
+
+        # Models aggregation
+        session_models = set(s.model_tokens.keys()) | set(s.model_turns.keys())
+        for mname in session_models:
+            monthly_model[m_str][mname] += 1
+            hm = ha["models"][mname]
+            hm["sessions"] += 1
+            ma = model_aggs.setdefault(
+                mname,
+                {
+                    "model": mname,
+                    "provider": infer_provider(mname),
+                    "sessions": 0,
+                    "turns": 0,
+                    "has_turns": False,
+                    "tokens": TokenUsage(),
+                    "usd": 0.0,
+                    "has_usd": False,
+                },
+            )
+            ma["sessions"] += 1
+            if mname in s.model_turns and s.model_turns[mname] > 0:
+                ma["turns"] += s.model_turns[mname]
+                ma["has_turns"] = True
+            if mname in s.model_tokens:
+                mt = s.model_tokens[mname]
+                hm["tokens"].merge(mt)
+                ma["tokens"].merge(mt)
+                musd = estimate_usage_usd(mname, mt)
+                if musd is not None:
+                    ma["usd"] += musd
+                    ma["has_usd"] = True
+
+        # Tools & projects
+        tool_counts.update(s.tools)
+        if s.project_hash:
+            sessions_with_project += 1
+            project_sessions[s.project_hash] += 1
+        if s.candidate_repo:
+            v_info = verified_public_repos.get(s.candidate_repo.lower())
+            if v_info is not None:
+                if s.project_hash:
+                    public_project_hashes.add(s.project_hash)
+                rkey = v_info["repo"].lower()
+                ra = public_repo_aggs.setdefault(
+                    rkey,
+                    {
+                        "info": v_info,
+                        "sessions": 0,
+                        "turns": 0,
+                        "has_turns": False,
+                        "dates": set(),
+                        "tokens": TokenUsage(),
+                        "harnesses": set(),
+                    },
+                )
+                ra["sessions"] += 1
+                ra["dates"].add(d_obj)
+                ra["harnesses"].add(s.harness)
+                if sturns is not None:
+                    ra["turns"] += sturns
+                    ra["has_turns"] = True
+                ra["tokens"].merge(s.tokens)
+
+    sorted_dates = sorted(active_dates_set)
+    period_start = sorted_dates[0].isoformat() if sorted_dates else None
+    period_end = sorted_dates[-1].isoformat() if sorted_dates else None
+
+    cache_denom = total_tokens.input + total_tokens.cache_read
+    cache_hit_ratio = (
+        round(total_tokens.cache_read / cache_denom, 4)
+        if sessions_with_usage > 0 and cache_denom > 0
+        else None
+    )
+
+    est_usd_global = _round_usd(total_usd) if priced_usage_sessions > 0 else None
+    est_usd_cov = (
+        round((priced_usage_sessions / sessions_with_usage) * 100.0, 1)
+        if sessions_with_usage > 0
+        else None
+    )
+
+    monthly_out = [
+        {
+            "month": m_str,
+            "sessions": b["sessions"],
+            "turns": b["turns"] if b["_has_turns"] else None,
+            "active_days": len(b["dates"]),
+            "tokens_total": b["tokens"].total if b["tokens"].has_usage else None,
+            "estimated_api_usd": _round_usd(b["usd"]) if b["has_usd"] else None,
+        }
+        for m_str, b in sorted(monthly_buckets.items())
+    ]
+
+    daily_out = [
+        {
+            "date": d_str,
+            "sessions": b["sessions"],
+            "turns": b["turns"] if b["_has_turns"] else None,
+            "tokens_total": b["tokens"].total if b["tokens"].has_usage else None,
+        }
+        for d_str, b in sorted(daily_buckets.items())
+    ]
+
+    weekday_out = [
+        {
+            "weekday": b["weekday"],
+            "weekday_index": b["weekday_index"],
+            "sessions": b["sessions"],
+            "turns": b["turns"] if b["_has_turns"] else None,
+            "tokens_total": b["tokens"].total if b["tokens"].has_usage else None,
+        }
+        for b in weekday_buckets
+    ]
+
+    hourly_out = [
+        {
+            "hour": b["hour"],
+            "sessions": b["sessions"],
+            "turns": b["turns"] if b["_has_turns"] else None,
+            "tokens_total": b["tokens"].total if b["tokens"].has_usage else None,
+        }
+        for b in hourly_buckets
+    ]
+
+    peak_day = None
+    if daily_out:
+        best_d = max(daily_out, key=lambda x: (x["sessions"], x["tokens_total"] or 0, x["turns"] or 0))
+        peak_day = dict(best_d)
+
+    total_sess_cnt = len(matched)
+    harness_breakdown = []
+    for ha in sorted(harness_aggs.values(), key=lambda x: (-x["sessions"], x["harness"])):
+        top_models = [
+            {
+                "model": mname,
+                "sessions": md["sessions"],
+                "tokens_total": md["tokens"].total if md["tokens"].has_usage else None,
+            }
+            for mname, md in sorted(
+                ha["models"].items(),
+                key=lambda kv: (-(kv[1]["tokens"].total if kv[1]["tokens"].has_usage else 0), -kv[1]["sessions"], kv[0]),
+            )[:5]
+        ]
+        harness_breakdown.append(
+            {
+                "harness": ha["harness"],
+                "display_name": ha["display_name"],
+                "sessions": ha["sessions"],
+                "turns": ha["turns"] if ha["has_turns"] else None,
+                "active_days": len(ha["dates"]),
+                "share_sessions_pct": round((ha["sessions"] / total_sess_cnt) * 100.0, 1) if total_sess_cnt else 0.0,
+                "tokens": _tokens_dict(ha["tokens"]),
+                "estimated_api_usd": _round_usd(ha["usd"]) if ha["has_usd"] else None,
+                "top_models": top_models,
+            }
+        )
+
+    model_breakdown = [
+        {
+            "model": ma["model"],
+            "provider": ma["provider"],
+            "sessions": ma["sessions"],
+            "turns": ma["turns"] if ma["has_turns"] else None,
+            "tokens": _tokens_dict(ma["tokens"]),
+            "estimated_api_usd": _round_usd(ma["usd"]) if ma["has_usd"] else None,
+        }
+        for ma in sorted(
+            model_aggs.values(),
+            key=lambda x: (-(x["tokens"].total if x["tokens"].has_usage else 0), -x["sessions"], x["model"]),
+        )
+    ]
+
+    total_tool_calls = sum(tool_counts.values())
+    top_tools = [
+        {
+            "name": name,
+            "calls": cnt,
+            "share_pct": round((cnt / total_tool_calls) * 100.0, 1) if total_tool_calls else 0.0,
+        }
+        for name, cnt in tool_counts.most_common(25)
+    ]
+
+    # Anonymized project distribution buckets (never emit hashes/names/paths)
+    buckets = {"1_session": 0, "2_to_5_sessions": 0, "6_to_20_sessions": 0, "21_plus_sessions": 0}
+    for cnt in project_sessions.values():
+        if cnt == 1:
+            buckets["1_session"] += 1
+        elif cnt <= 5:
+            buckets["2_to_5_sessions"] += 1
+        elif cnt <= 20:
+            buckets["6_to_20_sessions"] += 1
+        else:
+            buckets["21_plus_sessions"] += 1
+
+    sorted_proj_counts = sorted(project_sessions.values(), reverse=True)
+    top_1_share = (
+        round((sorted_proj_counts[0] / sessions_with_project) * 100.0, 1)
+        if sessions_with_project and sorted_proj_counts
+        else None
+    )
+    top_3_share = (
+        round((sum(sorted_proj_counts[:3]) / sessions_with_project) * 100.0, 1)
+        if sessions_with_project and sorted_proj_counts
+        else None
+    )
+
+    public_repos_out = [
+        {
+            "repo": ra["info"]["repo"],
+            "url": ra["info"]["url"],
+            "sessions": ra["sessions"],
+            "turns": ra["turns"] if ra["has_turns"] else None,
+            "active_days": len(ra["dates"]),
+            "tokens_total": ra["tokens"].total if ra["tokens"].has_usage else None,
+            "harnesses": sorted(ra["harnesses"]),
+            "language": ra["info"]["language"],
+            "stars": ra["info"]["stars"],
+        }
+        for ra in sorted(
+            public_repo_aggs.values(),
+            key=lambda x: (
+                -x["sessions"],
+                -(x["tokens"].total if x["tokens"].has_usage else 0),
+                x["info"]["repo"],
+            ),
+        )
+    ]
+    public_github_count = len(public_project_hashes)
+    private_or_local_count = max(0, len(project_sessions) - public_github_count)
+
+    busiest_hour = max(hourly_out, key=lambda h: (h["sessions"], h["tokens_total"] or 0)) if total_sess_cnt else None
+    busiest_weekday = max(weekday_out, key=lambda w: (w["sessions"], w["tokens_total"] or 0)) if total_sess_cnt else None
+
+    total_turns_val = (total_user_turns + total_assistant_turns) if sessions_with_turns > 0 else None
+
+    return {
+        "meta": {
+            "schema_version": SCHEMA_VERSION,
+            "generated_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "collector_version": COLLECTOR_VERSION,
+            "platform": platform_name,
+            "timezone": tz_label,
+            "coverage": {
+                "year": target_year,
+                "mode": "year" if target_year is not None else "all_time",
+                "period_start": period_start,
+                "period_end": period_end,
+            },
+            "sources_discovered": sources_discovered,
+            "privacy_guarantees": {
+                "content_stripped": True,
+                "paths_anonymized": True,
+                "private_project_names_omitted": True,
+                "public_github_only": True,
+                "offline_mode": offline,
+            },
+        },
+        "totals": {
+            "sessions": total_sess_cnt,
+            "turns": total_turns_val,
+            "user_turns": total_user_turns if sessions_with_turns > 0 else None,
+            "assistant_turns": total_assistant_turns if sessions_with_turns > 0 else None,
+            "active_days": len(sorted_dates),
+            "total_duration_minutes": round(total_duration, 1) if sessions_with_duration > 0 else None,
+            "tokens": {
+                **_tokens_dict(total_tokens),
+                "sessions_with_usage": sessions_with_usage,
+            },
+            "cache_hit_ratio": cache_hit_ratio,
+            "estimated_api_usd": est_usd_global,
+            "estimated_api_usd_coverage_pct": est_usd_cov,
+        },
+        "temporal": {
+            "monthly": monthly_out,
+            "daily_heatmap": daily_out,
+            "weekday": weekday_out,
+            "hourly_24h": hourly_out,
+            "streaks": _compute_streaks(sorted_dates, target_year=target_year, today=today_local),
+            "peak_day": peak_day,
+            "latest_night_hour": (
+                {
+                    "hour": latest_night[4],
+                    "minute": latest_night[5],
+                    "time_label": latest_night[1],
+                    "date": latest_night[2],
+                    "harness": latest_night[3],
+                }
+                if latest_night
+                else None
+            ),
+            "marathon_sessions": {
+                "count_over_1h": marathon_over_1h,
+                "count_over_3h": marathon_over_3h,
+                "longest_minutes": round(longest_session[0], 1) if longest_session else None,
+                "longest_harness": longest_session[1].harness if longest_session else None,
+                "longest_date": (longest_session[1].started_at or longest_session[1].ended_at).astimezone(local_tz).date().isoformat()
+                if longest_session and (longest_session[1].started_at or longest_session[1].ended_at)
+                else None,
+                "longest_turns": longest_session[1].total_turns if longest_session else None,
+            },
+        },
+        "harnesses": {
+            "breakdown": harness_breakdown,
+            "monthly_evolution": [
+                {"month": m, "by_harness": dict(sorted(c.items()))}
+                for m, c in sorted(monthly_harness.items())
+            ],
+        },
+        "models": {
+            "breakdown": model_breakdown,
+            "monthly_evolution": [
+                {"month": m, "by_model": dict(sorted(c.items()))}
+                for m, c in sorted(monthly_model.items())
+            ],
+        },
+        "tools": {
+            "total_calls": total_tool_calls if total_tool_calls > 0 else None,
+            "unique_tools": len(tool_counts),
+            "top_tools": top_tools,
+        },
+        "projects": {
+            "unique_count": len(project_sessions),
+            "sessions_with_project": sessions_with_project,
+            "public_github_count": public_github_count,
+            "private_or_local_count": private_or_local_count,
+            "distribution_buckets": buckets,
+            "concentration": {
+                "top_1_project_share_pct": top_1_share,
+                "top_3_projects_share_pct": top_3_share,
+            },
+            "public_repos": public_repos_out,
+        },
+        "fun_outliers": {
+            "earliest_morning_session": (
+                {"time_label": earliest_morning[1], "date": earliest_morning[2], "harness": earliest_morning[3]}
+                if earliest_morning
+                else None
+            ),
+            "latest_night_session": (
+                {"time_label": latest_night[1], "date": latest_night[2], "harness": latest_night[3]}
+                if latest_night
+                else None
+            ),
+            "busiest_hour_ever": (
+                {"hour": busiest_hour["hour"], "sessions": busiest_hour["sessions"]}
+                if busiest_hour and busiest_hour["sessions"] > 0
+                else None
+            ),
+            "busiest_weekday": (
+                {"weekday": busiest_weekday["weekday"], "sessions": busiest_weekday["sessions"]}
+                if busiest_weekday and busiest_weekday["sessions"] > 0
+                else None
+            ),
+            "single_session_max_tokens": (
+                {
+                    "tokens_total": max_tokens_sess[0],
+                    "date": max_tokens_sess[1],
+                    "harness": max_tokens_sess[2],
+                    "model": max_tokens_sess[3],
+                }
+                if max_tokens_sess
+                else None
+            ),
+            "single_session_max_turns": (
+                {"turns": max_turns_sess[0], "date": max_turns_sess[1], "harness": max_turns_sess[2]}
+                if max_turns_sess
+                else None
+            ),
+            "weekend_share_pct": round((weekend_sessions / total_sess_cnt) * 100.0, 1) if total_sess_cnt else None,
+            "night_owl_share_pct": round((night_owl_sessions / total_sess_cnt) * 100.0, 1) if total_sess_cnt else None,
+            "early_bird_share_pct": round((early_bird_sessions / total_sess_cnt) * 100.0, 1) if total_sess_cnt else None,
+            "tool_calls_per_turn": (
+                round(total_tool_calls / total_turns_val, 2)
+                if total_tool_calls > 0 and total_turns_val and total_turns_val > 0
+                else None
+            ),
+            "tokens_per_turn": (
+                round(total_tokens.total / total_turns_val, 1)
+                if sessions_with_usage > 0 and total_turns_val and total_turns_val > 0
+                else None
+            ),
+        },
+    }
+
+
+def detect_platform_name() -> str:
+    sys_name = platform.system().lower()
+    if sys_name.startswith("win"):
+        return "windows"
+    if sys_name == "darwin":
+        return "macos"
+    return "linux"
+
+
+def collect_all(
+    *,
+    target_year: int | None,
+    sources: list[str] | None = None,
+    home: Path | None = None,
+    env: Mapping[str, str] | None = None,
+    platform_name: str | None = None,
+    local_tz: tzinfo | None = None,
+    now_utc: datetime | None = None,
+    offline: bool = False,
+    http_fetch: HttpFetchFn | None = None,
+) -> dict[str, Any]:
+    resolved_tz = local_tz or datetime.now().astimezone().tzinfo or timezone.utc
+    ctx = AdapterContext(
+        platform_name=platform_name or detect_platform_name(),
+        home=home or Path.home(),
+        env=env if env is not None else os.environ,
+        hasher=ProjectHasher(),
+        local_tz=resolved_tz,
+    )
+
+    if sources is not None:
+        selected = [s for s in sources if s in ADAPTER_REGISTRY]
+    else:
+        selected = [h for h, spec in ADAPTER_REGISTRY.items() if spec.default_enabled]
+
+    all_sessions: list[SessionRecord] = []
+    sources_discovered: list[dict[str, Any]] = []
+
+    for harness, spec in ADAPTER_REGISTRY.items():
+        if harness not in selected:
+            # Record magpie_gateway as skipped_overlap if present on disk and not explicitly selected
+            if not spec.default_enabled and sources is None:
+                gw_fp = ctx.xdg_config() / "magpie" / "usage.jsonl"
+                if gw_fp.is_file():
+                    sources_discovered.append(
+                        {
+                            "harness": harness,
+                            "display_name": spec.display_name,
+                            "status": "skipped_overlap",
+                            "sessions_matched": 0,
+                            "sessions_scanned": 0,
+                            "files_scanned": 1,
+                            "capabilities": dict(spec.capabilities),
+                        }
+                    )
+            continue
+
+        try:
+            res = spec.collect_fn(ctx)
+        except Exception as exc:  # pragma: no cover - defensive per-adapter isolation
+            res = AdapterResult(status=safe_error_label(exc))
+
+        all_sessions.extend(res.sessions)
+        sources_discovered.append(
+            {
+                "harness": harness,
+                "display_name": spec.display_name,
+                "status": res.status,
+                "sessions_matched": 0,
+                "sessions_scanned": len(res.sessions),
+                "files_scanned": res.files_scanned,
+                "capabilities": dict(spec.capabilities),
+            }
+        )
+
+    return build_stats(
+        all_sessions,
+        sources_discovered,
+        target_year=target_year,
+        platform_name=ctx.platform_name,
+        local_tz=resolved_tz,
+        now_utc=now_utc,
+        offline=offline,
+        http_fetch=http_fetch,
+    )
+
+
+def _parse_year_arg(raw: str) -> int | None:
+    if raw.strip().lower() == "all":
+        return None
+    try:
+        year = int(raw)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"Invalid --year value '{raw}': expected YYYY or 'all'") from exc
+    if year < 2020 or year > 2100:
+        raise argparse.ArgumentTypeError(f"Year out of supported range: {year}")
+    return year
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    default_year = datetime.now().astimezone().year
+    parser = argparse.ArgumentParser(
+        prog="collect.py",
+        description="Collect local coding-agent session metadata (zero chat content) into stats.json.",
+    )
+    parser.add_argument(
+        "--year",
+        type=_parse_year_arg,
+        default=default_year,
+        help=f"Target calendar year in local time, or 'all' (default: {default_year})",
+    )
+    parser.add_argument(
+        "--output",
+        "-o",
+        default="-",
+        help="Output JSON file path (default: '-' for stdout)",
+    )
+    parser.add_argument(
+        "--pretty",
+        action="store_true",
+        help="Pretty-print JSON output with 2-space indentation",
+    )
+    parser.add_argument(
+        "--sources",
+        default=None,
+        help="Comma-separated harness IDs to collect (default: all native harnesses; pass 'magpie_gateway' to include gateway)",
+    )
+    parser.add_argument(
+        "--offline",
+        action="store_true",
+        help="Disable unauthenticated public GitHub verification (treat all projects as private/anonymous)",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+    if hasattr(sys.stderr, "reconfigure"):
+        sys.stderr.reconfigure(encoding="utf-8")
+
+    args = parse_args(argv)
+    sources_list: list[str] | None = None
+    if args.sources is not None:
+        raw_sources = [s.strip() for s in args.sources.split(",") if s.strip()]
+        unknown = [s for s in raw_sources if s not in ADAPTER_REGISTRY]
+        if unknown:
+            print(f"Unknown harness source(s): {', '.join(unknown)}", file=sys.stderr)
+            return 2
+        sources_list = raw_sources
+
+    stats = collect_all(target_year=args.year, sources=sources_list, offline=args.offline)
+    payload = json.dumps(stats, indent=2 if args.pretty else None, ensure_ascii=False)
+
+    if args.output == "-":
+        sys.stdout.write(payload + "\n")
+    else:
+        out_path = Path(args.output)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        with out_path.open("w", encoding="utf-8", newline="\n") as fh:
+            fh.write(payload + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

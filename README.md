@@ -1,6 +1,6 @@
 # year-of-agents
 
-A **zero-install** data-collection and creative Year-in-Review skill repository for local AI coding agents — turning your local **session metadata** into a dynamic, playful interactive webpage without ever reading a single line of conversation content.
+A **zero-install** data-collection and interactive **slide-deck** Year-in-Review skill repository for local AI coding agents — turning your local **session metadata** into a Keynote/Story-deck style webpage without ever reading a single line of conversation content.
 
 No plugin or skill installation is required. Point any coding agent directly at this GitHub repo's root [`SKILL.md`](SKILL.md), let it run the standalone metadata collector, load modular sub-skills on demand, and leave **the visual design and code 100% to the agent itself**.
 
@@ -28,7 +28,7 @@ year-of-agents/
 ├── scripts/
 │   └── collect.py                       # Standalone zero-dep Python 3.9+ metadata collector
 ├── skills/                              # Modular sub-skills loaded on demand
-│   ├── creative-craft/SKILL.md          # Anti-boring guardrails, 18 visual motifs, interactive toy recipes (no rigid CSS!)
+│   ├── creative-craft/SKILL.md          # Keynote/Story-deck pacing, 7 transitions, 18 visual motifs, safe poster craft (no rigid CSS!)
 │   ├── viral-share/SKILL.md             # In-theme zero-install "Build Your Own" copy-prompt CTA & poster mark
 │   ├── harness-adapters/SKILL.md        # 25 harness paths, locked-SQLite/Zstd & token-dedup rules, safe key-only probing
 │   └── public-oss-privacy/SKILL.md      # Strict metadata boundary & fail-closed public GitHub OSS verification
@@ -37,7 +37,7 @@ year-of-agents/
 ```
 
 - **We handle the messy deterministic data work:** cross-OS paths across 25 harnesses, WAL-locked SQLite temp copies, cross-provider token deduplication, Zstd graceful degradation, and fail-closed privacy filtering.
-- **High taste floor, uncapped creative ceiling:** `skills/creative-craft/SKILL.md` prevents dry BI-audit dashboards by offering 18 wildly distinct visual motifs and playful interaction recipes — with **zero forced HTML/CSS templates**, so every model invents its own signature edition.
+- **High taste floor, uncapped creative ceiling:** `skills/creative-craft/SKILL.md` guides agents toward crisp full-viewport slide decks ("one idea per slide", suspenseful pacing, shifting color moods, 7 deck transitions, 18 visual motifs) with **zero forced HTML/CSS templates**, so every model invents its own signature edition.
 
 ## Privacy Guarantees
 

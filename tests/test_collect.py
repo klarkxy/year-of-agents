@@ -714,8 +714,14 @@ class CollectTests(unittest.TestCase):
 
         proj = stats["projects"]
         self.assertEqual(proj["unique_count"], 5)
+        self.assertEqual(proj["public_github_count"], len(proj["public_repos"]))
         self.assertEqual(proj["public_github_count"], 2)
+        self.assertEqual(proj["public_github_workspaces"], 2)
         self.assertEqual(proj["private_or_local_count"], 3)
+        self.assertEqual(
+            proj["public_github_workspaces"] + proj["private_or_local_count"],
+            proj["unique_count"],
+        )
         repos_by_name = {r["repo"]: r for r in proj["public_repos"]}
         self.assertEqual(set(repos_by_name.keys()), {"octocat/Hello-World", "oss-org/cool-lib"})
         self.assertEqual(repos_by_name["octocat/Hello-World"]["language"], "Python")
@@ -734,6 +740,7 @@ class CollectTests(unittest.TestCase):
         self.assertEqual(calls, [])
         self.assertTrue(stats_off["meta"]["privacy_guarantees"]["offline_mode"])
         self.assertEqual(stats_off["projects"]["public_github_count"], 0)
+        self.assertEqual(stats_off["projects"]["public_github_workspaces"], 0)
         self.assertEqual(stats_off["projects"]["private_or_local_count"], 5)
         self.assertEqual(stats_off["projects"]["public_repos"], [])
 
@@ -1097,6 +1104,60 @@ class CollectTests(unittest.TestCase):
         self.assertEqual(attempts["HEAD:https://github.com/org/private-404"], 1)
         self.assertEqual(attempts["HEAD:https://github.com/org/forbidden-403"], 1)
         self.assertEqual(attempts["HEAD:https://github.com/org/login-gated"], 1)
+
+    def test_public_github_multi_worktree_counts(self) -> None:
+        # Two distinct local directories/worktrees pointing to the same verified public GitHub repo
+        wt1_dir = self.home / "ws" / "oss-main"
+        (wt1_dir / ".git").mkdir(parents=True)
+        (wt1_dir / ".git" / "config").write_text(
+            '[remote "origin"]\n\turl = https://github.com/octocat/hello-world.git\n',
+            encoding="utf-8",
+        )
+        wt2_dir = self.home / "ws" / "oss-worktree-2"
+        (wt2_dir / ".git").mkdir(parents=True)
+        (wt2_dir / ".git" / "config").write_text(
+            '[remote "origin"]\n\turl = git@github.com:octocat/hello-world.git\n',
+            encoding="utf-8",
+        )
+        priv_dir = self.home / "ws" / "local-only"
+        priv_dir.mkdir(parents=True)
+
+        _write_jsonl(
+            self.home / ".claude" / "projects" / "p-wt1" / "s1.jsonl",
+            [{"type": "user", "sessionId": "s-wt1", "timestamp": "2026-06-01T10:00:00Z", "cwd": str(wt1_dir)}],
+        )
+        _write_jsonl(
+            self.home / ".claude" / "projects" / "p-wt2" / "s2.jsonl",
+            [{"type": "user", "sessionId": "s-wt2", "timestamp": "2026-06-02T10:00:00Z", "cwd": str(wt2_dir)}],
+        )
+        _write_jsonl(
+            self.home / ".claude" / "projects" / "p-priv" / "s3.jsonl",
+            [{"type": "user", "sessionId": "s-priv", "timestamp": "2026-06-03T10:00:00Z", "cwd": str(priv_dir)}],
+        )
+
+        def fake_fetch(method: str, url: str, timeout: float) -> tuple[int, str, bytes]:
+            if method == "HEAD" and url == "https://github.com/octocat/hello-world":
+                return (200, url, b"")
+            if method == "GET" and url == "https://api.github.com/repos/octocat/hello-world":
+                body = json.dumps(
+                    {"full_name": "octocat/Hello-World", "private": False, "language": "Python", "stargazers_count": 42}
+                ).encode("utf-8")
+                return (200, url, body)
+            return (404, url, b"")
+
+        stats = self._run(year=2026, sources=["claude_code"], offline=False, http_fetch=fake_fetch)
+        proj = stats["projects"]
+        self.assertEqual(proj["unique_count"], 3)
+        self.assertEqual(proj["public_github_count"], 1)
+        self.assertEqual(len(proj["public_repos"]), 1)
+        self.assertEqual(proj["public_github_workspaces"], 2)
+        self.assertEqual(proj["private_or_local_count"], 1)
+        self.assertEqual(
+            proj["public_github_workspaces"] + proj["private_or_local_count"],
+            proj["unique_count"],
+        )
+        self.assertEqual(proj["public_repos"][0]["repo"], "octocat/Hello-World")
+        self.assertEqual(proj["public_repos"][0]["sessions"], 2)
 
 
 if __name__ == "__main__":

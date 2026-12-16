@@ -4030,8 +4030,12 @@ def build_stats(
             ),
         )
     ]
-    public_github_count = len(public_project_hashes)
-    private_or_local_count = max(0, len(project_sessions) - public_github_count)
+    # public_github_count tracks unique verified public GitHub repos (== len(public_repos_out));
+    # public_github_workspaces tracks unique local project/workspace hashes mapped to them,
+    # so public_github_workspaces + private_or_local_count == unique_count.
+    public_github_workspaces = len(public_project_hashes)
+    public_github_count = len(public_repos_out)
+    private_or_local_count = max(0, len(project_sessions) - public_github_workspaces)
 
     busiest_hour = max(hourly_out, key=lambda h: (h["sessions"], h["tokens_total"] or 0)) if total_sess_cnt else None
     busiest_weekday = max(weekday_out, key=lambda w: (w["sessions"], w["tokens_total"] or 0)) if total_sess_cnt else None
@@ -4127,6 +4131,7 @@ def build_stats(
             "unique_count": len(project_sessions),
             "sessions_with_project": sessions_with_project,
             "public_github_count": public_github_count,
+            "public_github_workspaces": public_github_workspaces,
             "private_or_local_count": private_or_local_count,
             "distribution_buckets": buckets,
             "concentration": {

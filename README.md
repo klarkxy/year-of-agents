@@ -29,7 +29,7 @@ year-of-agents/
 │   └── collect.py                       # Standalone zero-dep Python 3.9+ metadata collector
 ├── skills/                              # Modular sub-skills loaded on demand
 │   ├── creative-craft/SKILL.md          # Keynote/Story-deck pacing, 12 story recipes, 7 transitions, 36 visual motifs (no rigid CSS!)
-│   ├── viral-share/SKILL.md             # 15s auto-play Reel Mode, optional live-URL publish, copy-prompt CTA & poster mark
+│   ├── viral-share/SKILL.md             # Multi-platform Share Hub: text packs, X intent, 15s Reel Mode, 4:5 & 16:9 posters, live URL publish
 │   ├── harness-adapters/SKILL.md        # 25 harness paths, locked-SQLite/Zstd & token-dedup rules, safe key-only probing
 │   └── public-oss-privacy/SKILL.md      # Strict metadata boundary & fail-closed public GitHub OSS verification
 └── tests/

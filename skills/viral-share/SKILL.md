@@ -19,11 +19,13 @@ Add a crisp **`▶ Reel / Record Mode`** button (e.g., in the top corner or fina
 - Pressing `Esc` or clicking anywhere exits Reel Mode immediately.
 - Result: the user can hit native screen-record (or ask an agent with Playwright to capture WebM/MP4) and get a ready-to-post short video with zero editing.
 
-## 2. Optional Live Interactive URL (Best for Hands-On Play & 1-Click Remix)
+## 2. Proactive Built-In Website Publishing (Best for Hands-On Play & 1-Click Remix)
 
-A live link lets friends actually click the toys and hit the **"Copy Prompt"** button in one tap.
-- **Safety gate:** Offer live publishing **ONLY** when `meta.privacy_guarantees` confirms a public-safe run (`scope != "deep"` and `projects_mode != "all"`).
-- **Explicit opt-in:** After delivering the local HTML file, briefly offer to publish it using whatever hosting is already available in the user's environment (agent built-in site/preview publish, GitHub Pages, Cloudflare Pages, Vercel, etc.). **Never upload or deploy without the user's explicit go-ahead.**
+A live link lets friends actually click the toys and hit the **"Copy Prompt"** button in one tap. Many agents (MiniMax Code's Website / `网站` tool, ChatGPT/Claude web app sharing, or installed GitHub Pages / Cloudflare / Vercel CLIs) can publish directly without extra setup:
+
+- **Proactively ask on delivery:** Right when you present the local HTML, check whether your runtime has a built-in site/web-publishing tool or deploy CLI — if so, proactively ask the user if they want you to publish it live and return a shareable URL (do not wait for the user to ask!).
+- **Privacy reminder:** If the run used `--scope deep` or `--projects all`, add a one-line heads-up that private project names or topic snippets are included so the user can decide consciously.
+- **Auto-publish on yes:** The moment the user says yes (or if they asked for a public link upfront), publish automatically using your built-in website tool and hand back the clickable URL. **Never deploy publicly without confirmation.**
 
 ## 3. In-Theme "Challenge Your Agent" CTA & Optional Poster Mark
 

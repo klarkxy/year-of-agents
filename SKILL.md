@@ -65,4 +65,11 @@ Forget polite corporate restraint. Build a **single self-contained offline HTML*
 
 - **Full-screen card/slide switching** — turn pages like opening blind boxes (`←`/`→`/click/swipe/wheel), build suspense (never spoil the final Year Title on Card 1!), and hide dry data/privacy notes in a corner modal so they never kill the vibe.
 - **Unapologetically theatrical & fun** — go bold on kinetic typography, Canvas/WebGL/3D effects, physics/sound/confetti/foil toys, wild palette shifts between cards, dramatic ego-boosts & affectionate roasts, a built-in **15-second auto-play Reel Mode** (hides chrome for instant screen-recording), plus an optional downloadable `<canvas>` PNG poster and zero-install remix challenge.
-- **Real numbers & chosen privacy only** — never invent missing metrics (`null` -> skip), read poster numbers dynamically from `#stats`, honor `meta.privacy_guarantees` (note if `--scope deep` or `--projects all` was enabled), clean up temp files, and open the page if possible. Only if the run used public-safe scope (`metadata`/`prompts` and not `--projects all`), you may offer to publish it as a live link using any available hosting (never publish without user confirmation).
+- **Real numbers & chosen privacy only** — never invent missing metrics (`null` -> skip), read poster numbers dynamically from `#stats`, honor `meta.privacy_guarantees`, clean up temp files, and open the local HTML if possible.
+
+## 4. Proactively Offer One-Click Web Publishing
+
+Many agent runtimes ship with a built-in website/site-publishing tool (such as MiniMax Code's Website / `网站` publisher, ChatGPT/Claude shareable web apps, or configured GitHub Pages / Cloudflare / Vercel CLIs).
+
+- **When delivering the finished local HTML**, if your environment has a built-in website publishing tool or deploy CLI, **proactively ask the user** whether they want you to publish it publicly and get a live shareable link (if `--scope deep` or `--projects all` was used, include a one-line reminder that private project names or topic snippets are inside before publishing).
+- **If the user says yes** (or already requested a live link upfront), publish it automatically right away and reply with the live clickable URL. Never publish publicly without user confirmation.

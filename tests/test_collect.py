@@ -1650,6 +1650,8 @@ class CollectTests(unittest.TestCase):
 
         hl = stats["headline"]
         self.assertEqual(hl["sessions"], 3)
+        self.assertEqual(hl["tokens_fresh"], hl["tokens_total"])
+        self.assertFalse(any("cache re-reads" in c for c in hl["caveats"]))
         self.assertEqual(hl["top_model_family"]["family"], "minimax-m3")
         self.assertEqual(hl["model_families_used"], 2)
         self.assertEqual(hl["harnesses_used"], 2)
@@ -1674,6 +1676,31 @@ class CollectTests(unittest.TestCase):
         self.assertIsNotNone(usd)
         self.assertTrue(usd["is_lower_bound"])
         self.assertTrue(any("lower bound" in c for c in hl["caveats"]))
+
+    def test_headline_caveats_for_cache_projects_and_agent_quiet_time(self) -> None:
+        utc = timezone.utc
+        s = self._timed_session("claude_code", "c1", datetime(2026, 4, 1, 23, 0, tzinfo=utc), 60)
+        s.add_usage("claude-sonnet-4", inp=100, out=50, cache_read=9000, cache_write=10)
+        s.project_hash = "abc123"
+        s2 = self._timed_session("claude_code", "c2", datetime(2026, 4, 2, 6, 0, tzinfo=utc), 30)
+        stats = collect.build_stats(
+            [s, s2], [], target_year=2026, platform_name="windows", local_tz=utc,
+            now_utc=datetime(2026, 12, 15, 12, 0, tzinfo=utc), offline=True, projects_mode="none",
+        )
+        hl = stats["headline"]
+        self.assertEqual(hl["tokens_fresh"], 160)
+        self.assertEqual(hl["tokens_total"], 9160)
+        joined = " ".join(hl["caveats"])
+        self.assertIn("cache re-reads", joined)
+        self.assertIn("public_github_workspaces + private_or_local_count", joined)
+        self.assertIn("your agents rested", joined)
+
+    def test_prompt_insights_flags_pasted_blobs(self) -> None:
+        pi = collect._compute_prompt_insights(["why is this failing?"] * 19 + ["x" * 5000])
+        self.assertEqual(pi["max_chars"], 5000)
+        self.assertTrue(pi["max_chars_is_paste"])
+        self.assertEqual(pi["long_paste_prompts"], 1)
+        self.assertEqual(pi["p95_chars"], len("why is this failing?"))
 
     def test_year_signature_always_flattering_no_tiers(self) -> None:
         # A one-session newcomer still gets an archetype from their own strongest axis, no tier label

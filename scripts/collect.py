@@ -57,6 +57,7 @@ HIGHLIGHTS_PER_MONTH = 4
 MAX_LOCAL_PROJECTS = 30
 MAX_SNIPPET_CHARS = 90
 MAX_OPENER_CHARS = 12
+LONG_PASTE_CHARS = 4000
 DEVIN_LARGE_DB_BYTES = 250 * 1024 * 1024
 
 # Public API pricing in USD per 1M tokens:
@@ -4076,6 +4077,9 @@ def _compute_prompt_insights(prompts: list[str]) -> dict[str, Any]:
             "avg_chars": 0.0,
             "median_chars": 0.0,
             "max_chars": 0,
+            "p95_chars": 0,
+            "long_paste_prompts": 0,
+            "max_chars_is_paste": False,
             "question_share_pct": 0.0,
             "language_mix": {"cjk_pct": 0.0, "latin_pct": 0.0, "mixed_pct": 0.0},
             "top_terms": [],
@@ -4083,6 +4087,9 @@ def _compute_prompt_insights(prompts: list[str]) -> dict[str, Any]:
         }
 
     lengths = [len(p) for p in prompts]
+    sorted_lengths = sorted(lengths)
+    p95_chars = sorted_lengths[min(n - 1, int(math.ceil(0.95 * n)) - 1)]
+    long_pastes = sum(1 for ln in lengths if ln > LONG_PASTE_CHARS)
     questions = sum(1 for p in prompts if "?" in p or "？" in p)
     cjk_prompts = 0
     latin_prompts = 0
@@ -4126,6 +4133,9 @@ def _compute_prompt_insights(prompts: list[str]) -> dict[str, Any]:
         "avg_chars": round(sum(lengths) / n, 1),
         "median_chars": round(float(statistics.median(lengths)), 1),
         "max_chars": max(lengths),
+        "p95_chars": p95_chars,
+        "long_paste_prompts": long_pastes,
+        "max_chars_is_paste": max(lengths) > LONG_PASTE_CHARS,
         "question_share_pct": round((questions / n) * 100.0, 1),
         "language_mix": {
             "cjk_pct": round((cjk_prompts / n) * 100.0, 1),
@@ -5064,12 +5074,36 @@ def build_stats(
         "fun_outliers.latest_night_session and earliest_morning_session are usually on different dates; "
         "only temporal.activity.shortest_sleep describes a single real night."
     )
+    tokens_fresh_val = (
+        total_tokens.input + total_tokens.output + total_tokens.cache_write if sessions_with_usage > 0 else None
+    )
+    if tokens_total_val and tokens_fresh_val is not None and total_tokens.cache_read > 0.5 * tokens_total_val:
+        caveats.append(
+            f"{round(total_tokens.cache_read / tokens_total_val * 100)}% of tokens_total is cache re-reads; "
+            "use tokens_fresh (input + output + cache_write) for human-scale conversions like novels or books."
+        )
+    if activity["shortest_sleep"] or activity["nights_active_at_4am"]:
+        caveats.append(
+            "shortest_sleep and nights_active_at_4am measure when ALL agents were quiet/active, including background "
+            "runs; phrase them as 'your agents rested only N minutes', not as proof the user stayed awake."
+        )
+    if project_sessions:
+        caveats.append(
+            "projects: public_github_count counts repos, while public_github_workspaces + private_or_local_count "
+            "= unique_count counts local workspaces; never add public_github_count to private_or_local_count."
+        )
+    if prompt_insights_out and prompt_insights_out.get("max_chars_is_paste"):
+        caveats.append(
+            f"prompt_insights.max_chars is a pasted blob (> {LONG_PASTE_CHARS} chars), not typed text; "
+            "use p95_chars for 'longest prompt' jokes, or joke about pasting."
+        )
 
     headline = {
         "year": target_year,
         "sessions": total_sess_cnt,
         "active_days": len(sorted_dates),
         "tokens_total": tokens_total_val,
+        "tokens_fresh": tokens_fresh_val,
         "agent_hours": activity["agent_hours"],
         "wall_clock_hours": activity["wall_clock_hours"],
         "parallelism_ratio": activity["parallelism_ratio"],

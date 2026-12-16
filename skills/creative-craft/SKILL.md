@@ -27,18 +27,18 @@ Use this file as fuel, not a checklist. No CSS templates, no fixed slide count.
 
 Colliding 2–3 real fields makes screenshot moments. Skip any pairing whose inputs are `null`, and obey `headline.caveats`:
 
-1. **Shortest Night** (`temporal.activity.shortest_sleep`) — one real night: *"Went quiet at 03:12, back at 05:01. That's not sleep, that's a 109-minute pit stop."* Never stitch `latest_night_session` and `earliest_morning_session` into one night — they are usually different dates.
+1. **Shortest Night** (`temporal.activity.shortest_sleep`) — one real night, measured across all agents: *"At 03:00 every agent finally went quiet. By 04:25 they were back. Your agents rested 85 minutes."* Never stitch `latest_night_session` and `earliest_morning_session` into one night — they are usually different dates.
 2. **Peak-Day Overdrive** (`peak_day.sessions` ÷ `(totals.sessions / totals.active_days)`) — *"Your wildest day ran at **6.5×** your normal speed."*
-3. **Deep-Dive vs. Rabbit-Hole** (`distribution_buckets["1_session"]` × `public_repos[0]` / `top_1_project_share_pct`) — *"338 one-night-stand projects, yet 26% of the year went into ONE repo."*
+3. **Deep-Dive vs. Rabbit-Hole** (`distribution_buckets["1_session"]` × `public_repos[0]` / `top_1_project_share_pct`) — *"338 projects you met just once, yet 26% of the year went into ONE repo."*
 4. **Telepathy × Verbosity** (`cache_hit_ratio` × `tokens_per_turn` × optional `prompt_insights.avg_chars`) — *"You barely typed; your agents read your mind 95.6% of the time."*
 5. **The Conductor** (`peak_concurrent_agents.agents` × `parallelism_ratio` × `agent_hours` vs `wall_clock_hours`) — *"At 23:40 on Nov 25 you were running 9 agents at once. Your agents put in 3,059 hours; you were only on for 1,180."*
 6. **Model Loyalty Test** (`models.family_breakdown` top share × `model_families_used` × `family_monthly_evolution`) — loyal monogamist or serial model-hopper? Dramatize the year's betrayals and comebacks.
 7. **Four-Act Harness Soap Opera** (`harnesses.monthly_evolution`) — empire takeovers across seasons.
 8. **Engineering Combat Style** (`tools.top_tools`) — group tools into *Recon*, *Surgery*, *Shellcraft*, *Orchestration* to diagnose their fighting class.
-9. **Absurd Human-Scale Alchemy** (`tokens.total` × `wall_clock_hours` × `estimated_api_usd`) — billions of tokens as novels (`1M tokens ≈ 5–8 novels`), hours as transpacific flights, money as coffees (**"at least"** when `is_lower_bound`).
+9. **Absurd Human-Scale Alchemy** (`tokens.total` × `wall_clock_hours` × `estimated_api_usd`) — billions of tokens as novels (use `tokens_fresh`; `1M tokens ≈ 5–8 novels`), hours as transpacific flights, money as coffees (**"at least"** when `is_lower_bound`).
 10. **Chaos Calendar** (`weekend_share_pct` × `busiest_weekday` × `night_owl_share_pct` × `nights_active_at_4am`) — when the real madness happens.
 11. **Sprint vs. Stamina** (`activity.longest_continuous.minutes` × `count_over_3h` × `streaks.longest_days`) — longest single sitting vs. longest unbroken streak. Use `longest_continuous`, not `marathon_sessions.longest_minutes` (that sums a session's active stretches across days).
-12. **Catchphrase Confessional** *(`--scope prompts`/`deep`)* (`prompt_insights.top_openers` × `top_terms` × `question_share_pct`) — roast their habits without exposing raw prompts.
+12. **Catchphrase Confessional** *(`--scope prompts`/`deep`)* (`prompt_insights.top_openers` × `top_terms` × `question_share_pct` × `p95_chars`) — roast their habits without exposing raw prompts. `max_chars` is usually a pasted log (`max_chars_is_paste`); joke about the pasting, not about "writing a novel".
 13. **Shipped Chapters** *(`public_repos`/`local_projects` + optional `session_highlights`)* — top projects and monthly themes as a "Season Finale" timeline.
 14. **Earned Climax Title** — fuse ≥ 3 axes (`year_signature.axes` is a ready-made radar chart; `archetype` + `secondary_archetype` are your starting point) into an over-the-top **Year Title** with real receipts.
 

@@ -19,7 +19,7 @@ Build an in-theme **Share Hub** on the finale card. Every value is read live fro
 - Finale = a collectible **trophy card** about the user alone: Year Title, `headline.year_signature.archetype` as their class (e.g. *Agent 指挥家* / *Agent Conductor*) with the 5-axis radar, and 3–4 wildest real stats (tokens, `peak_concurrent_agents`, `longest_streak_days`, a night-owl stamp). Brag as hard as you like — it's their year.
 - The invite is warm, not competitive: *"你的 Agent 也想给你写一份"* / *"Let your agent make yours."* No tiers, no "beat my score", no "不服来比", no "谁的 AI 更卷". Sharing should feel like showing off a gift, not posting a rank that makes friends feel behind.
 - `year_signature.energy` is optional decoration (e.g. a gauge on the hero card). Never present it as a grade or put it next to a threshold.
-- If generator credit is allowed (root `SKILL.md` step 0), add `Built with <Harness> · <Model> (<Effort>)` — only fields genuinely known. Seeing different agents draw totally different decks is its own fun.
+- If generator credit is allowed (root `SKILL.md` step 0), add `Built with <Harness> · <Model> (<Effort>)` — only fields genuinely known, written as readable product names (no router/gateway ids). Seeing different agents draw totally different decks is its own fun.
 
 ---
 

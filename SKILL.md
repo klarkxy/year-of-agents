@@ -26,7 +26,7 @@ Ask once, in a single turn (use your native multiple-choice UI if available):
    - **B. All anonymous & offline (`--projects none --offline`):** zero network calls, zero project names.
    - **C. All local project names (`--projects all`):** leaf folder names only, parent paths stripped.
 3. **Generator credit (this run's Harness + Model + Reasoning Effort)**
-   - **A. Show it (default):** a small `Built with <Harness> · <Model> (<Effort>)` badge on the finale/poster. Only fields you genuinely know — omit unknown ones, never guess.
+   - **A. Show it (default):** a small `Built with <Harness> · <Model> (<Effort>)` badge on the finale/poster. Only fields you genuinely know — omit unknown ones, never guess. Use human-readable product names (`MiniMax M4`, `Claude Opus 4.6`), never raw router/gateway ids like `remote-magpie~group~minimax-m4`.
    - **B. Hide it.**
 4. **Vibe (the deck's overall style)**
    - **A. Surprise me — Showpiece (default):** theatrical and over-the-top, visual world rolled by `creative_seed`.
@@ -57,13 +57,16 @@ Flags: `--scope metadata|prompts|deep`, `--projects public-github|none|all`, `--
 
 **Read ONLY the stats JSON.** Never pull raw `.jsonl` / `.json` / `.db` session logs into context.
 
-**Read `headline` first** — it sits right after `meta` and holds the numbers you will actually put on stage: sessions, tokens, `agent_hours` vs `wall_clock_hours`, `peak_concurrent_agents`, `longest_streak_days`, `shortest_sleep`, `nights_active_at_4am`, `top_model_family`, `estimated_api_usd` (with coverage), a `year_signature` (5-axis radar + archetype from the user's own strongest axis), a `creative_seed`, and `caveats`. Dig into the rest of the file only for charts (`temporal.daily_heatmap`, `hourly_24h`, `monthly`, `models.family_breakdown`, `tools.top_tools`).
+**Read `headline` first** — it sits right after `meta` and holds the numbers you will actually put on stage: sessions, `tokens_total` and `tokens_fresh`, `agent_hours` vs `wall_clock_hours`, `peak_concurrent_agents`, `longest_streak_days`, `shortest_sleep`, `nights_active_at_4am`, `top_model_family`, `estimated_api_usd` (with coverage), a `year_signature` (5-axis radar + archetype from the user's own strongest axis), a `creative_seed`, and `caveats`. Dig into the rest of the file only for charts (`temporal.daily_heatmap`, `hourly_24h`, `monthly`, `models.family_breakdown`, `tools.top_tools`).
 
 ### Truth rules (a wrong number kills the share)
 
 - Obey every line in `headline.caveats`.
-- **Hype, never rank.** Brag as loudly as you like about the user's own year, but no tiers/grades, no "beat my score", no "is your AI grinding harder than mine", no comparisons with other people, models, or tools that put anyone down. Every user should feel like the protagonist; nobody should feel like the bottom of a ladder.
+- **Hype, never rank.** Brag as loudly as you like about the user's own year, but no tiers/grades, no "beat my score", no "is your AI grinding harder than mine", no comparisons with other people, models, or tools that put anyone down. That includes decoration: no `N`/`R`/`SR`/`SSR`/`UR`-style rarity badges that make one stat card look "lower" than another. Every user should feel like the protagonist; nobody should feel like the bottom of a ladder.
 - `null` → skip the metric. Never invent, extrapolate, or round up to a nicer number.
+- Human-scale conversions (novels, books, flights) use `tokens_fresh`; `tokens_total` is mostly cache re-reads and is only for the giant raw counter.
+- Every derived claim must add up on screen: if you show parts and a total, the parts must sum to that total from the same field family.
+- Keep copy share-safe: affectionate roasts are welcome, sexual innuendo and jokes about the user's health or personal life are not — strangers will see this page.
 - Money: `estimated_api_usd` is a **lower bound** when `is_lower_bound` is true — say "at least \$X".
 - Time: `wall_clock_hours` = time the user was on; `agent_hours` = parallel work their agents did. Never call `agent_hours` "hours you coded".
 - Models: use `models.family_breakdown` (router prefixes, casing, and preview/date suffixes merged) for "favorite model" claims, not the raw `models.breakdown`.
@@ -81,6 +84,8 @@ Raw URL: `https://raw.githubusercontent.com/klarkxy/year-of-agents/main/<path>`
 ## 3. Build the Deck — Must-Haves First, Then Extras
 
 Output: **one self-contained offline HTML file** (inline CSS/JS, no CDN, no network), data embedded as `<script type="application/json" id="stats">`.
+
+**Embed only what you render.** The embedded JSON is readable via view-source by anyone the page is shared with. Build a trimmed object holding just the fields your cards, poster, and share texts use — never paste the full stats file. In particular, include only the `session_highlights` snippets actually shown, and drop raw `models.breakdown` names and `meta.sources_discovered` unless a card needs them.
 
 **Must-have (ship these before anything else):**
 

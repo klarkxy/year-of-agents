@@ -28,7 +28,7 @@ Every run ends on a trophy card that makes *you* look legendary. The collector p
 
 ```jsonc
 "headline": {
-  "sessions": 4210, "tokens_total": 12800000000, "longest_streak_days": 41,
+  "sessions": 4210, "tokens_total": 12800000000, "tokens_fresh": 910000000, "longest_streak_days": 41,
   "agent_hours": 1630.2, "wall_clock_hours": 902.7,          // parallel agent work vs. time you were on
   "peak_concurrent_agents": { "agents": 9, "date": "2026-11-06", "time_label": "23:17" },
   "shortest_sleep": { "quiet_from": "03:12", "resumed_at": "05:01", "minutes": 109.0 },

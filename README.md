@@ -11,13 +11,13 @@ Copy and paste one sentence into **any** coding agent (Claude Code, Codex, Curso
 ### English
 
 ```text
-Read https://github.com/klarkxy/year-of-agents (SKILL.md), confirm my data privacy scope first, then collect my local AI coding data and build my interactive 2026 Year-in-Review webpage in your own style.
+Read https://github.com/klarkxy/year-of-agents (SKILL.md), confirm my data privacy scope first, then collect my local AI coding data and go all-out building a jaw-dropping, theatrical 2026 Year-in-Review interactive slide deck in your wildest style!
 ```
 
 ### 中文
 
 ```text
-读一下 https://github.com/klarkxy/year-of-agents 的 SKILL.md，先确认我的数据隐私范围，再按里面的方案采集我本机的 AI 编程年度数据，用你自己的风格给我做一个 2026 年度回顾动态网页。
+读一下 https://github.com/klarkxy/year-of-agents 的 SKILL.md，先确认我的数据隐私范围，再采集我本机的 AI 编程年度数据，用你最炸裂的创意给我做一个浮夸又好玩的 2026 年度回顾翻页动态网页！
 ```
 
 ## How It Works (Progressive Disclosure)
@@ -37,7 +37,7 @@ year-of-agents/
 ```
 
 - **We handle the messy deterministic data work:** cross-OS paths across 25 harnesses, WAL-locked SQLite temp copies, cross-provider token deduplication, Zstd graceful degradation, and fail-closed privacy filtering.
-- **High taste floor, uncapped creative ceiling:** `skills/creative-craft/SKILL.md` guides agents toward crisp full-viewport slide decks ("one idea per slide", suspenseful pacing, 12 cross-field story recipes, 7 deck transitions, 36 distinct visual worlds) with **zero forced HTML/CSS templates**, so every model invents its own signature edition.
+- **Maximum spectacle, zero template lock-in:** `skills/creative-craft/SKILL.md` fuels agents with 36 bold visual worlds, 7 dramatic slide transitions, and 12 cross-field roast/hype data pairings — with **zero rigid slide outlines or CSS templates**, so every run becomes a wildly different, screenshot-worthy flex.
 
 ## Privacy Guarantees & Opt-In Data Scope
 

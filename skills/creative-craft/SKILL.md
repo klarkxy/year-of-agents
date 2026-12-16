@@ -1,145 +1,107 @@
 ---
 name: year-of-agents-creative-craft
 description: >-
-  Slide-deck / PPT-style creative direction for Year of Agents: Keynote "Rule of One" anti-clutter
-  discipline, suspenseful pacing, color mood progression, 7 deck transition mechanics, 12
-  cross-field data-pairing story recipes, 36 distinct visual worlds, 3-beat choreography, and safe
-  offscreen canvas poster craft. Zero fixed CSS templates — pick a vibe or invent your own.
+  Maximalist showstopper inspiration for Year of Agents slide decks: loose stage principles, 12
+  cross-field roast/hype data pairings, 7 bold deck transitions, and 36 wildly distinct visual
+  worlds. Zero rigid layouts or CSS templates — crank the drama and invent your own spectacle.
 ---
 
-# Creative Craft: Interactive Slide Deck, Story Recipes & 36 Motifs
+# Creative Craft: Go Loud, Go Wild, Make People Share It
 
-Turn `year-of-agents-stats.json` into a **cinematic, swipeable slide-deck experience** (Keynote / Spotify Wrapped / 网易云年报 feel) — never a long vertical wall of crowded boxes, and never an accounting audit report.
+Nobody screenshots a polite, well-behaved analytics page. People share the thing that makes them blurt out **"WAIT — my AI built THIS?!"**
 
-This guide gives you **stage architecture, 12 cross-field story recipes, 7 transitions, and 36 visual worlds**. **Zero CSS or HTML templates are prescribed** — pick a motif and transition that fit the user's telemetry, remix them, or invent something wholly original.
-
----
-
-## 1. Stage Architecture: Full-Viewport Card / Slide Deck
-
-1. **One viewport = one card (`100vw × 100dvh`, `overflow: hidden`):** No endless vertical scrolling wall. Let the user turn pages like opening a blind box (**7–10 slides**, ~60–90 seconds end-to-end).
-2. **Effortless multi-modal navigation:**
-   - Top segmented progress bar (Stories style) or crisp slide counter (`03 / 09`).
-   - Support **Previous/Next buttons**, **left/right edge tap zones** (ignoring clicks on interactive controls), **keyboard (`←` `→` `Space` `Home` `End`)**, **touch swipe**, and **debounced wheel navigation** (~550–700ms lock so trackpads never skip multiple slides).
-   - Optional **`G` key / Overview button** toggling a thumbnail grid to jump straight to any card (keep the Year Title masked as `???` in the overview until the user reaches the reveal slide!).
-3. **Zero overflow on desktop & mobile:** Use generous whitespace and fluid `clamp()` sizing so every slide fits cleanly inside `100dvh` on both `1366×768` laptops and `390×844` phones without inner scrollbars.
+Use this file as **rocket fuel, NOT a rigid checklist**. Zero CSS templates, zero fixed slide counts, zero timid minimalism required. Push the spectacle, drama, humor, and tactile delight as far as your imagination goes.
 
 ---
 
-## 2. The Keynote "Rule of One" (Anti-Clutter Guardrails)
+## 1. Four Loose Showstopper Principles
 
-1. **One slide = 1 hero insight + 1 centerpiece visual + 1 short punchline** (aim for ≤ 25 English words or ≤ 40 Chinese chars of main copy). Starve secondary elements so the hero pops.
-2. **Never dump long lists or tables onto a slide.**
-   - Feature only the **Top 3–4 hero items** on the slide (e.g. top public repos), and put full lists behind a clean `"View all N"` overlay modal.
-   - Methodology notes, coverage dates, privacy flags, and scanned-harness lists belong inside a subtle **`?` Data & Privacy modal** — **never** a slide of their own!
-3. **Never spoil the ending on Slide 1.** Slide 1 is an atmospheric **Cold Open** (year, coverage span, teaser, `"Start →"`). Save the **Year Title / Developer Archetype** for the dramatic reveal on Slide N-1.
-4. **Shift color mood & layout geometry across slides.** Evolve background temperature and composition with the emotional arc instead of trapping all 9 slides in one identical box.
-5. **Never repeat the same chart idiom.** Give each slide its own visual form.
+1. **Card/slide-deck suspense, never an endless vertical wall:** Full-viewport page turning (`100vw × 100dvh`) with smooth navigation (`←`/`→`/`Space`/click/swipe/debounced wheel + optional `G` grid overview). Keep Card 1 a dramatic **Cold Open** — save the big **Year Title / Archetype** reveal for the climax!
+2. **Crank the theatrical dial to 11:** Screen-breaking kinetic typography, shameless color shocks between cards, living Canvas/WebGL/3D/particle/holographic/glitch spectacle, interactive toys people want to screen-record (physics drops, 3D foil tilt, confetti bursts, rotary knobs, flip-card blind boxes, optional muted Web Audio synth hits), and copy that mixes **ego-boosting hype with affectionate roasts**.
+3. **Drama over clutter:** Every card should hit like a punchline, not a spreadsheet. Put 20-row repo lists and data/privacy footnotes inside a corner overlay modal so the main stage stays huge and electric.
+4. **A poster worth flexing:** Draw the finale PNG (`1080×1350` or `1200×630`) dynamically on `<canvas>` from `#stats` (use `ctx.measureText()` to prevent text collisions across OS fonts) so it looks like a collectible music-festival poster, holo trading card, or magazine cover people genuinely want to post.
 
 ---
 
-## 3. Twelve Cross-Field Story Recipes (Data Pairings, Zero Fixed UI)
+## 2. Twelve Cross-Field Roast & Hype Pairings (Pick Your Juiciest 4–6)
 
-Don't render one raw field per slide. Combine 2–3 fields from `year-of-agents-stats.json` to uncover sharp contrasts (skip any recipe whose inputs are `null`):
+Raw single numbers are fine; **colliding 2–3 fields** creates instant viral screenshots (skip any pairing whose inputs are `null`):
 
-1. **Sleep-Gap Paradox** (`latest_night_session` × `earliest_morning_session`) — Measure how close your latest shutdown sits to your earliest boot (e.g., `04:55` → `05:01` = *"only 6 minutes apart"*).
-2. **Peak-Day Overdrive** (`peak_day.sessions` ÷ `(totals.sessions / totals.active_days)`) — Express your busiest day as a concrete multiple of your daily average (e.g., *"6.5× normal output"*).
-3. **Deep-Dive vs. Rabbit-Hole** (`projects.distribution_buckets["1_session"]` × `projects.public_repos[0]` / `concentration.top_1_project_share_pct`) — Contrast how many one-off experiments you opened against the flagship project that absorbed the most sessions/tokens.
-4. **Telepathy × Verbosity** (`cache_hit_ratio` × `tokens_per_turn` × optional `prompt_insights.avg_chars`) — Compare how little you typed per turn against how much cached context and output your agents generated.
-5. **Four-Act Migration Drama** (`harnesses.monthly_evolution` × `models.monthly_evolution`) — Cluster the 12 months into 3–4 narrative seasons around real inflection points instead of reciting a flat 12-month log.
-6. **Engineering Combat Radar** (`tools.top_tools`) — Group tool names into 4–5 tactical axes (*Recon*: read/grep/glob, *Surgery*: edit/write, *Shellcraft*: bash/pwsh/exec, *Agents/Web*: subagent/fetch/search) to reveal the user's signature style.
-7. **Human-Scale Alchemy** (`totals.tokens.total` × `total_duration_minutes` × `estimated_api_usd`) — Convert tokens into novels (`1M tokens ≈ 750k words ≈ 5–8 novels`), duration into full 24h days or 12h long-haul flights, and API-equivalent value into specialty coffees or laptops.
-8. **Chaos Calendar** (`weekend_share_pct` × `busiest_weekday` × `night_owl_share_pct`) — Show *when* breakthroughs actually happen (weekday sprints vs. weekend marathons vs. midnight fuel).
-9. **Sprint vs. Stamina** (`marathon_sessions.longest_minutes` × `count_over_3h` × `streaks.longest_days`) — Pair single-sitting endurance with multi-week consistency.
-10. **Catchphrase Confessional** *(when `--scope prompts` or `deep`)* (`prompt_insights.top_openers` × `top_terms` × `question_share_pct` × `language_mix`) — Turn scrubbed aggregate prompt habits into a witty mirror without printing raw prompts.
-11. **Shipped Chapters** *(when `public_repos` / `local_projects` + optional `session_highlights`)* — Weave flagship projects and scrubbed monthly topic snippets into a story of what the user actually built across the year.
-12. **Multi-Axis Archetype Reveal** *(Slide N-1 Climax)* — Synthesize **at least 3 axes** (chronotype + migration breadth + cache/tool/project style) into one earned, hyper-specific Year Title backed by receipts.
-
----
-
-## 4. Suspenseful 8–9 Slide Story Arc
-
-1. **Slide 1 — Cold Open (No Spoiler):** Atmospheric cover, date span, living ambient canvas, `"Start →"`.
-2. **Slide 2 — Scale Punch:** One giant kinetic stat with lens toggle (Tokens / Turns / Sessions / Duration) + human-scale analogies.
-3. **Slide 3 — Biological Clock:** Moody time-of-day palette, clickable **24h polar SVG clock**, Sleep-Gap Paradox.
-4. **Slide 4 — Streaks & Overdrive:** Unbroken streak glow, heatmap ribbon, Peak-Day Overdrive multiple.
-5. **Slide 5 — The Great Migration:** Interactive 12-month scrubber (`range` + `Play / Pause`) framed as a 3–4 season drama.
-6. **Slide 6 — Telepathy, Tools & Catchphrases:** Cache-hit dial + Combat Style / Top Moves (+ `prompt_insights` if collected).
-7. **Slide 7 — Shipped Projects:** Top 3–4 hero cards (`public_repos`, or `local_projects` if `--projects all`) + `"View all N"` modal (skip if `--projects none`).
-8. **Slide 8 — Big Reveal:** 3 flippable outlier blind-box cards + dramatic **Year Title / Archetype** reveal.
-9. **Slide 9 — Poster & Remix:** Live dynamic **`1080×1350` `<canvas>` PNG Poster** (1-click download) + optional zero-install remix block (`skills/viral-share/SKILL.md`) + `?` Data & Privacy modal.
+1. **Sleep-Gap Paradox** (`latest_night_session` × `earliest_morning_session`) — *"Closed at 04:55, booted at 05:01. That's not sleep, that's a 6-minute blink."*
+2. **Peak-Day Overdrive** (`peak_day.sessions` ÷ `(totals.sessions / totals.active_days)`) — *"Your wildest day ran at **6.5×** normal human speed."*
+3. **Deep-Dive vs. Rabbit-Hole** (`distribution_buckets["1_session"]` × `public_repos[0]` / `top_1_project_share_pct`) — *"Opened 338 one-night-stand projects, yet poured 26% of your entire year into ONE flagship repo."*
+4. **Telepathy × Verbosity** (`cache_hit_ratio` × `tokens_per_turn` × optional `prompt_insights.avg_chars`) — *"You barely typed a sentence; your agents read your mind 95.6% of the time."*
+5. **Four-Act Migration Soap Opera** (`harnesses.monthly_evolution` × `models.monthly_evolution`) — Dramatize the year's betrayals, rebounds, and empire takeovers across seasons.
+6. **Engineering Combat Style** (`tools.top_tools`) — Group tools into *Recon*, *Surgery*, *Shellcraft*, and *Orchestration* to diagnose their fighting class.
+7. **Absurd Human-Scale Alchemy** (`tokens.total` × `total_duration_minutes` × `estimated_api_usd`) — Translate billions of tokens into tens of thousands of novels (`1M tokens ≈ 5–8 novels`), duration into transpacific flights or non-stop movie marathons, and API-equivalent value into specialty coffees or MacBooks.
+8. **Chaos Calendar** (`weekend_share_pct` × `busiest_weekday` × `night_owl_share_pct`) — Expose when the real madness happens.
+9. **Sprint vs. Stamina** (`marathon_sessions.longest_minutes` × `count_over_3h` × `streaks.longest_days`) — Pit their single-sitting boss fight against their longest unbroken streak.
+10. **Catchphrase Confessional** *(when `--scope prompts`/`deep`)* (`prompt_insights.top_openers` × `top_terms` × `question_share_pct`) — Roast their favorite opening words and habits without exposing raw prompts.
+11. **Shipped Chapters** *(when `public_repos`/`local_projects` + optional `session_highlights`)* — Turn top shipped projects and scrubbed monthly themes into a blockbuster "Season Finale" timeline.
+12. **Earned Climax Title** — Fuse at least 3 axes into an unforgettable, over-the-top **Year Title / Archetype** backed by real receipts.
 
 ---
 
-## 5. Seven Deck Transition Mechanics (Pick One or Invent Your Own)
+## 3. Seven Wild Deck Transitions (Pick One, Combine, or Invent!)
 
-1. **Card Stack Fly-Away (Tarot / Tinder Deck):** Upcoming cards visibly stack behind the active card (`scale` + `translateY` + slight tilt); advancing peels or flings the top card away.
-2. **Keynote Match-Cut / Spatial Push:** Full-bleed horizontal/vertical push where background hue shifts first and foreground elements stagger in.
-3. **Split-Flap Departure Board (Solari):** Headline characters and hero numbers mechanically flip vertically (`rotateX`) into place on arrival.
-4. **3D Flipbook / Perspective Hinge:** `perspective: 1200px` 3D card turn or page-flip with subtle shading.
-5. **Clip-Path Iris / Shutter Wipe:** Expanding `clip-path: circle()` or diagonal shutter wipe revealing the next slide's color mood.
-6. **3D Coverflow / Depth Carousel:** Active card centered and crisp while neighboring cards angle back in 3D perspective.
-7. **35mm Filmstrip / Cinema Gate:** Sprocket-framed viewport advancing like film frames with frame-counter ticks and brief exposure flash.
-
----
-
-## 6. Choreography, Living Background & Bulletproof Poster Craft
-
-- **3-Beat Inner Choreography:** Re-trigger staggered entrances on every slide visit (`0ms` mood & ambient canvas shift → `140ms` hero number/visual → `360ms` punchline & interaction cue; honor `prefers-reduced-motion: reduce`).
-- **One Lightweight Ambient `<canvas>`:** Full-screen background canvas (stars, grain, waves, aurora, radar) that reacts to the active slide index.
-- **At Least 2 Playable In-Slide Interactions:** Clickable 24h dial, animated month scrubber, 3D flip cards, metric lens switcher, optional muted Web Audio mechanical SFX toggle.
-- **Bulletproof `<canvas>` PNG Poster:** Read **all numbers and names dynamically** from `#stats` (never hardcode!), wrap/truncate every label with `ctx.measureText()` so CJK and long slugs never clip across OS fonts, and export via `canvas.toDataURL('image/png')`.
+1. **Card Stack Fly-Away** — Stacked depth cards visibly waiting underneath; advancing flings or peels the top card off screen with spring tilt.
+2. **Keynote Match-Cut / Smash Push** — Background mood slams in first; oversized typography and visuals whip in on staggered beats.
+3. **Split-Flap Departure Board (Solari)** — Characters and numbers mechanically clatter-flip (`rotateX`) into place like a grand station board.
+4. **3D Flipbook / Hinge Turn** — Dramatic `perspective: 1200px` 3D page turn or cube rotation.
+5. **Clip-Path Iris / Diagonal Shutter Wipe** — Expanding circle, starburst, or razor-sharp curtain slice revealing the next palette explosion.
+6. **3D Coverflow / Holo Carousel** — Active card pops forward in sharp focus while adjacent cards angle back in deep 3D perspective.
+7. **35mm Filmstrip / Projector Gate** — Sprocket-framed slide advance with frame-counter jump and brief exposure flash.
 
 ---
 
-## 7. Motif Roulette — 36 Distinct Visual Worlds
+## 4. Motif Roulette — 36 Wildly Distinct Visual Worlds
 
-**Anti-autopilot rule:** Don't automatically default to a generic dark-neon terminal. Pick a world that fits the user's real telemetry vibe (e.g., *night owl* → Submarine Sonar / Darkroom Contact Sheet; *polyglot tool-hopper* → Passport Visa Book / Shinkansen Timetable / Subway Atlas; *marathon builder* → Alpine Topographic Map / Swiss Watch Blueprint; *high cache telepathy* → Braun Pocket Synth / Periodic Table), remix two, or invent #37!
+Don't play it safe with generic dark SaaS UI. Grab a wild world below (or fuse two / invent #37!) and commit **100%** to its textures, motion, typography, and attitude:
 
 ### Print, Paper & Editorial
-1. **Thermal Convenience-Store Receipt** — serrated paper cards, hourly barcode, itemized harness totals, red ink stamp.
-2. **Risograph Indie Zine / Print Almanac** — warm cream grain, 2–3 overprinted soy-ink spot colors (`multiply`), halftone dots, archival stamps.
-3. **Vintage Broadsheet Newspaper** — front-page masthead peak-day headline, editorial columns, streak weather box, classified-ad tools.
-4. **Botanical Field Journal / Herbarium** — pressed-specimen borders, sepia ink plots, hand-annotated marginalia, numbered field plates.
-5. **Darkroom Contact Sheet & Polaroids** — 35mm film-frame strips, red grease-pencil circles around peaks, instant-photo captions.
-6. **Swiss Kinetic Poster / Brutalist Editorial** — oversized `clamp(56px,12vw,180px)` display type, razor-sharp asymmetric grids, bold color-block shifts.
+1. **Thermal Convenience-Store Receipt** — long serrated paper strip, hourly barcode, itemized totals, loud red ink stamp.
+2. **Risograph Indie Zine / Print Almanac** — grainy cream paper, neon soy-ink overprints (`multiply`), chunky halftones, punk collage stamps.
+3. **Vintage Broadsheet Newspaper** — tabloid front-page shock headline for `peak_day`, multi-column drama, streak weather box, classified-ad tools.
+4. **Botanical Field Journal / Herbarium** — pressed-specimen plates, sepia ink charts, hand-annotated marginalia, gold-leaf specimen tags.
+5. **Darkroom Contact Sheet & Polaroids** — 35mm film strips, grease-pencil red circles around peaks, scattered tiltable Polaroids.
+6. **Swiss Kinetic Poster / Hyper-Brutalist Zine** — colossal screen-breaking type (`clamp(64px,14vw,200px)`), violent color-block shifts per card.
 
 ### Travel, Transit & Cartography
-7. **Airline Boarding Pass & Flight Blackbox** — perforated quarterly passes, airport-style migration codes (`COP → OPC → DSH`), token altitude curve.
-8. **Passport Visa Stamp Book** — cream passport spreads stamped with bespoke SVG ink visas for each harness, streak, and shipped OSS repo.
-9. **Shinkansen Timetable & Ekiben Stamp Book** — precision Japanese rail schedules, departure typography, collectible station stamps per season.
-10. **Subway / Metro Transit Atlas** — each harness is a colored rail line, stations are milestone dates, express loops are streaks, transfer hubs are migrations.
-11. **Topographic Contour Map / Alpine Log** — elevation contours sculpted from daily peaks, summit flags for `peak_day` and marathons.
-12. **Submarine Sonar / Deep-Sea Dive Log** — circular sonar sweep for 24h rhythm, depth gauges for billion-token dives, pressure-hull callouts.
+7. **Airline Boarding Pass & Flight Blackbox** — perforated boarding passes, airport-style migration codes (`COP → OPC → DSH`), token altitude climb.
+8. **Passport Visa Stamp Book** — passport spreads slammed with oversized colorful SVG ink visas for every harness, streak, and OSS repo.
+9. **Shinkansen Timetable & Ekiben Stamp Book** — electric Japanese rail boards, departure chimes, collectible station stamps per season.
+10. **Subway / Metro Transit Atlas** — glowing neon rail lines per harness, milestone stations, express streak loops, chaotic transfer hubs.
+11. **Topographic Contour Map / Alpine Expedition** — dramatic elevation ridges sculpted from daily peaks, glowing summit beacons.
+12. **Submarine Sonar / Deep-Sea Abyss Log** — sweeping green sonar beam for 24h activity, abyssal depth gauge for billion-token dives.
 
 ### Industrial Hardware & Analog Instruments
-13. **Teenage Engineering / Braun Pocket Instrument** — matte aluminum/off-white chassis, Dieter Rams grid, chunky orange dials & tactile switches.
+13. **Teenage Engineering / Braun Pocket Synth** — matte aluminum chassis, tactile orange rotary knobs, clicky switches & optional Web Audio blips.
 14. **Vinyl Gatefold / Cassette Mixtape** — spinning LP or dual-reel cassette scrubbing across 12 months; Side A daylight, Side B midnight.
-15. **Swiss Watchmaking Exploded Diagram** — hairline mechanical drafting, rotating escapement gears tied to 24h rhythm, ruby-jewel callouts.
-16. **Architectural Blueprint / Cyanotype** — Prussian blue drafting grid, crisp white dimension lines, corner architectural title block.
-17. **Chemistry Lab Notebook & Periodic Table** — harnesses and models arranged as elemental tiles (`Cl`, `Cx`, `Ds`, `Ag`), atomic weights = volume.
-18. **Vintage Hi-Fi Radio Tuner / Jukebox** — glowing analog frequency dial tuning across 12 months, illuminated VU meters reacting to peaks.
+15. **Swiss Watchmaking Exploded Tourbillon** — intricate rotating gears synced to 24h rhythm, sapphire-blue blueprint lines, ruby callouts.
+16. **Architectural Blueprint / Cyanotype** — electric Prussian blue grid, stark white dimension lines, glowing technical stamps.
+17. **Mad-Scientist Periodic Table & Lab Notebook** — harnesses/models as glowing chemical elements (`Cl`, `Cx`, `Ds`, `Ag`), explosive reaction cards.
+18. **Vintage Hi-Fi Radio Tuner / Neon Jukebox** — glowing analog frequency dial tuning through 12 months, bouncing VU meters.
 
 ### Games, Fantasy & Roleplay
-19. **RPG Character Sheet & Loot Deck** — class unveiled on Slide 8, pentagon attribute radar, equipped gear (harnesses/models), OSS "Quests Cleared".
-20. **Esoteric Tarot / Major Arcana Deck** — 3D-flippable ornate cards (*The Night Owl*, *The 62-Day Tower*, *The Migration*) with geometric SVG line art.
-21. **Retro Arcade Cabinet / Pixel Quest** — CRT scanlines, `"PRESS START"` Slide 1, high-score leaderboard, pixel terrain sculpted from streaks.
-22. **Comic Book / 4-Koma Manga Panels** — bold inked gutters, speech-bubble punchlines, halftone speed lines on peak-day surges.
-23. **TCG Holographic Booster Pack** — iridescent CSS tilt-sheen collectible cards with rarity badges (`SR`, `SSR`, `UR`) and data-backed lore.
-24. **Expedition Board Game Map** — winding numbered path from Jan to Dec with milestone event tiles and marathon hazard spaces.
+19. **RPG Boss-Raid Character Sheet** — dramatic class reveal, glowing stat pentagon, legendary loot gear (harnesses/models), OSS quests cleared.
+20. **Esoteric Tarot / Major Arcana Deck** — gold-foil 3D-flippable tarot cards (*The 4:55 AM Hermit*, *The 62-Day Tower*) with ornate SVG art.
+21. **Neon Arcade Cabinet / Pixel Boss Rush** — CRT scanlines, `"INSERT COIN"` Card 1, flashing high scores, pixel terrain from streaks.
+22. **Comic Book / Shonen Manga Action Panels** — jagged action frames, screaming speed lines on peak days, punchy speech-bubble roasts.
+23. **TCG Holographic Booster Pack** — rip-open booster animation + iridescent rainbow foil CSS tilt cards with `SR`/`SSR`/`UR` rarity stamps!
+24. **Expedition Board Game / Snakes & Ladders** — vibrant winding Jan–Dec game board with dice-roll event tiles and marathon boss squares.
 
 ### Retro & Avant-Garde Computing
-25. **Retro OS Desktop Cards (System 7 / Win95 / NeXTSTEP)** — beveled app-window slides, taskbar progress bar, retro dialog reveal.
-26. **Phosphor Oscilloscope / Mission Control** — live vector waveforms, sweeping 24h polar radar, amber/emerald phosphor glow.
-27. **Trading Floor / Solari Ticker Board** — split-flap boards, candlestick/sparkline pulses for monthly surges, green/red delta readouts.
-28. **Old-School BBS / Teletext Broadcast** — crisp 8-color block graphics, page codes (`P101`–`P109`), nostalgic teletext header bars.
-29. **Museum Exhibition Catalog** — numbered gallery plaques (`PLATE 01 / 2026`), archival margins, curatorial captions framing marathons as modern art.
-30. **Origami / Folded Paper Cards** — subtle paper-crease shadows, crisp 3D hinge unfolds between slides, restrained ink accents.
+25. **Retro OS Desktop (Win95 / Classic Mac / NeXT)** — popping beveled windows, cheeky fake error dialogs (`Error 04:55: Sleep.exe not found`), taskbar clock.
+26. **Phosphor Oscilloscope / Orbital Mission Control** — live Canvas waveforms, sweeping radar, launch-countdown drama.
+27. **Wall Street Trading Floor / Solari Ticker** — frantic split-flap boards, soaring candlestick surges, neon green/red ticker tape.
+28. **Retro BBS / Teletext Broadcast** — punchy 8-color block art, `P101`–`P109` broadcast headers, crunchy ASCII/ANSI flair.
+29. **Avant-Garde Museum Exhibition** — spotlighted gallery plaques (`EXHIBIT 01 / 2026`), dramatic curatorial roast framing marathons as art.
+30. **Origami / Pop-Up Paper Theater** — dramatic 3D folded-paper pop-up cards unfolding with crisp lighting shadows.
 
 ### Living Generative Canvas & Cinema
-31. **Starfield / Data Constellation** — night sky where active days are stars (brightness = sessions, hue = harness, constellation lines = streaks).
-32. **Physics Marble / Particle Sandbox** — Canvas 2D gravity marbles dropping into harness/month bins and bouncing on slide shifts or clicks.
-33. **Astronomical Orrery / Sundial** — orbiting planetary rings for harnesses around your central coding sun, 24h shadow sweep.
-34. **Generative Audio Wave / Synth Visualizer** — procedural waveform ribbons whose amplitude tracks hourly/monthly intensity + optional muted chimes.
-35. **Weather Radar / Atmospheric Storm Atlas** — live storm-cell blips for peak days, barometric curves for streaks, dawn-to-midnight sky shifts.
-36. **Kinetic Cinema Reel / Film Festival Poster** — theatrical full-bleed typography, fine film grain, dramatic pauses, opening-credits pacing.
+31. **Interactive Starfield / Supernova Constellation** — stars sized by sessions, glowing streak constellations, warp-speed jump on slide advance!
+32. **Physics Marble / Pinball Dropper** — Canvas 2D gravity marbles/blocks smashing into bins with bouncy collisions and click-to-shake chaos!
+33. **Astronomical Orrery / Solar System** — harnesses orbiting your coding sun at speeds driven by real session counts, 24h eclipse sweep.
+34. **Generative Audio-Reactive Waveforms** — wild glowing ribbon waves pulsing to hourly/monthly intensity + optional Web Audio synth toggle.
+35. **Storm Chaser / Weather Radar Atlas** — swirling hurricane radar over peak days, lightning-flash accents, dawn-to-midnight sky shifts.
+36. **Blockbuster Movie Trailer / Film Festival Credits** — theatrical title cards, dramatic countdown beats, film-burn transitions, awards laurels!

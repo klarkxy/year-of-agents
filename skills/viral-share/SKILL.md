@@ -1,30 +1,30 @@
 ---
 name: year-of-agents-viral-share
 description: >-
-  Optional lightweight guide for adding a zero-install "Make Your Own" copy-prompt CTA and subtle
-  poster attribution pointing back to the year-of-agents GitHub repo. Load only when adding social
-  sharing or remix links to the generated Year-in-Review webpage.
+  Guide for adding a bold, in-theme zero-install "Challenge Your Agent" copy-prompt CTA and poster
+  credit pointing back to klarkxy/year-of-agents so every shared page or screenshot sparks the next
+  person's Year of Agents.
 ---
 
-# Optional Share & Zero-Install Remix Link
+# Share & Zero-Install Viral Remix Hook
 
-If you include a shareable summary section or downloadable poster in the webpage, you can add a subtle, in-theme **"Build Your Own"** block so anyone viewing the page or screenshot can generate their own Year of Agents report without installing anything.
+Turn every finished deck and exported PNG poster into a chain reaction so anyone who sees your flex can trigger their own agent in one paste — zero installation needed.
 
-## 1. One-Click Copy Prompt (Zero Install)
+## 1. Bold "Challenge Your Agent" Copy-Prompt Block
 
-Offer a copy button (with brief `"Copied"` feedback) that copies a single prompt pointing directly to this repo's root `SKILL.md`:
+On the finale card (paired with the poster), include an in-theme **"Think your AI went harder? Make yours →"** block with a punchy one-click **"Copy Prompt"** button (`"Copied!"` feedback + optional confetti burst) and a clickable link to `https://github.com/klarkxy/year-of-agents`:
 
-- **English:**
-  ```text
-  Read https://github.com/klarkxy/year-of-agents (SKILL.md), confirm my data privacy scope first, then collect my local AI coding data and build my interactive 2026 Year-in-Review webpage in your own style.
-  ```
 - **中文:**
   ```text
-  读一下 https://github.com/klarkxy/year-of-agents 的 SKILL.md，先确认我的数据隐私范围，再按里面的方案采集我本机的 AI 编程年度数据，用你自己的风格给我做一个 2026 年度回顾动态网页。
+  读一下 https://github.com/klarkxy/year-of-agents 的 SKILL.md，先确认我的数据隐私范围，再采集我本机的 AI 编程年度数据，用你最炸裂的创意给我做一个浮夸又好玩的 2026 年度回顾翻页动态网页！
+  ```
+- **English:**
+  ```text
+  Read https://github.com/klarkxy/year-of-agents (SKILL.md), confirm my data privacy scope first, then collect my local AI coding data and go all-out building a jaw-dropping, theatrical 2026 Year-in-Review interactive slide deck in your wildest style!
   ```
 
-Pair it with a direct link to `https://github.com/klarkxy/year-of-agents` and match the visual style of the rest of the page — keep it sleek and unobtrusive, never an ad banner.
+Style it to belong 100% to your chosen visual world — bold, playful, and tempting to click!
 
-## 2. Optional Poster Footer Mark
+## 2. Poster Attribution Mark
 
-If the page includes a screenshot card or `<canvas>` PNG export, a tiny footer credit such as `year-of-agents · github.com/klarkxy/year-of-agents` lets viewers find the repo from shared screenshots too.
+Stamp a crisp footer credit on the `<canvas>` PNG poster (`year-of-agents · github.com/klarkxy/year-of-agents`) so even a standalone screenshot posted to X, WeChat Moments, Jike, or Xiaohongshu brings people straight back to the repo.

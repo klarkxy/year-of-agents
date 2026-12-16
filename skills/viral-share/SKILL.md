@@ -1,24 +1,25 @@
 ---
 name: year-of-agents-viral-share
 description: >-
-  Multi-platform Share Hub for Year of Agents: trophy-card framing with a comparable Agent Power
-  score, 1-click text packs (WeChat/Moments/Jike, X intent, Xiaohongshu), 15s Reel Mode, canvas
+  Multi-platform Share Hub for Year of Agents: hero trophy-card framing with a personal year
+  signature and archetype, 1-click text packs (WeChat/Moments/Jike, X intent, Xiaohongshu), 15s Reel Mode, canvas
   PNG posters with mobile/WeChat fallbacks, and proactive live-URL publishing.
 ---
 
 # Share Hub & Viral Loop
 
-People share when two things click at once: (1) the result gives them **bragging rights** (*"my AI built this — and my score beats yours"*), and (2) sharing takes **one tap, zero writing**.
+People share when two things click at once: (1) the result makes them feel like the **hero of their own year** (*"wait, my AI made THIS about me?"*), and (2) sharing takes **one tap, zero writing**.
 
 Build an in-theme **Share Hub** on the finale card. Every value is read live from `#stats` (never hardcode numbers).
 
 ---
 
-## 1. Share Desire: Trophy + Comparable Score + Challenge
+## 1. Share Desire: Hero Card, Not a Leaderboard
 
-- Finale = a collectible **trophy / battle card**: Year Title, `headline.agent_power.score`/100 with its `rarity` badge (`N`/`R`/`SR`/`SSR`/`UR`), 3–4 wildest real stats (tokens, `peak_concurrent_agents`, `longest_streak_days`, a night-owl stamp), and a challenge line (*"我的 Agent 战力 92 · UR，你的呢？"* / *"Agent Power 92 · UR. Beat that."*).
-- The score uses one public formula (`agent_power.formula`), so two friends' numbers are actually comparable — that's what turns a share into a challenge. Never alter or re-weight it.
-- If generator credit is allowed (root `SKILL.md` step 0), add `Built with <Harness> · <Model> (<Effort>)` — only fields genuinely known. Cross-model comparisons start comment-section debates.
+- Finale = a collectible **trophy card** about the user alone: Year Title, `headline.year_signature.archetype` as their class (e.g. *Agent 指挥家* / *Agent Conductor*) with the 5-axis radar, and 3–4 wildest real stats (tokens, `peak_concurrent_agents`, `longest_streak_days`, a night-owl stamp). Brag as hard as you like — it's their year.
+- The invite is warm, not competitive: *"你的 Agent 也想给你写一份"* / *"Let your agent make yours."* No tiers, no "beat my score", no "不服来比", no "谁的 AI 更卷". Sharing should feel like showing off a gift, not posting a rank that makes friends feel behind.
+- `year_signature.energy` is optional decoration (e.g. a gauge on the hero card). Never present it as a grade or put it next to a threshold.
+- If generator credit is allowed (root `SKILL.md` step 0), add `Built with <Harness> · <Model> (<Effort>)` — only fields genuinely known. Seeing different agents draw totally different decks is its own fun.
 
 ---
 
@@ -37,24 +38,24 @@ Live URL: `location.protocol.startsWith('http') ? location.href : ''` — never 
 
 ### A. WeChat / Moments / Jike / Group Chat
 ```text
-我的 <year> Agent 年度报告：《<Year Title>》🔥 战力 <score> · <rarity>
+我的 <year> Agent 年度报告：《<Year Title>》🔥 年度身份：<archetype.zh>
 <sessions> 场会话 · <tokens> Tokens · 最长连续 <streak> 天 · 最多同时指挥 <peak_agents> 个 Agent
 <If live URL: 在线体验 👉 <URL>>
 
-不服来比？把下面这句话发给你的任意 AI Agent：
+想让你的 Agent 也给你做一份？把下面这句话发给它：
 <中文 trigger prompt>
 ```
 
 ### B. X / Twitter (`https://twitter.com/intent/tweet?text=<encodeURIComponent(tweet)>`, ≤ 280 chars)
 ```text
-My <year> Year of Agents: "<Year Title>" ⚡ Agent Power <score> (<rarity>)
+My <year> Year of Agents: "<Year Title>" ⚡ <archetype.en>
 <sessions> sessions · <tokens> tokens · <streak>-day streak · <peak_agents> agents at once
 <If live URL: <URL>>
-Beat my score (zero install): https://github.com/klarkxy/year-of-agents
+Let your agent make yours (zero install): https://github.com/klarkxy/year-of-agents
 ```
 
 ### C. Xiaohongshu / Short-Video Caption
-Emoji hook + 3 bullet highlights + score/rarity + "提示词放评论区 / 复制下方提示词丢给任意 AI Agent 就能复刻" + the Chinese trigger prompt.
+Emoji hook + 3 bullet highlights + archetype + "提示词放评论区 / 复制下方提示词丢给任意 AI Agent 就能复刻" + the Chinese trigger prompt.
 
 ### D. Prompt-Only Button
 Copies only the trigger prompt — for comment sections.
@@ -65,7 +66,7 @@ Copies only the trigger prompt — for comment sections.
 
 ## 4. Video: 15-Second Reel Mode (Extra)
 
-- A **`▶ 录屏模式 / Reel Mode`** button hides all chrome and auto-plays every card + transition (~2s each, 12–18s total), ending on a frame with Year Title, score + rarity, 3 stats, `github.com/klarkxy/year-of-agents`, and the optional generator badge.
+- A **`▶ 录屏模式 / Reel Mode`** button hides all chrome and auto-plays every card + transition (~2s each, 12–18s total), ending on a frame with Year Title, archetype, 3 stats, `github.com/klarkxy/year-of-agents`, and the optional generator badge.
 - `Esc` or any click exits. Pair with a **"复制视频配文"** button. Agents with Playwright may offer to render a WebM/MP4 if asked.
 
 ---

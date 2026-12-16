@@ -49,11 +49,12 @@ Flags: `--scope metadata|prompts|deep`, `--projects public-github|none|all`, `--
 
 **Read ONLY the stats JSON.** Never pull raw `.jsonl` / `.json` / `.db` session logs into context.
 
-**Read `headline` first** — it sits right after `meta` and holds the numbers you will actually put on stage: sessions, tokens, `agent_hours` vs `wall_clock_hours`, `peak_concurrent_agents`, `longest_streak_days`, `shortest_sleep`, `nights_active_at_4am`, `top_model_family`, `estimated_api_usd` (with coverage), a comparable `agent_power` score + `rarity`, a `creative_seed`, and `caveats`. Dig into the rest of the file only for charts (`temporal.daily_heatmap`, `hourly_24h`, `monthly`, `models.family_breakdown`, `tools.top_tools`).
+**Read `headline` first** — it sits right after `meta` and holds the numbers you will actually put on stage: sessions, tokens, `agent_hours` vs `wall_clock_hours`, `peak_concurrent_agents`, `longest_streak_days`, `shortest_sleep`, `nights_active_at_4am`, `top_model_family`, `estimated_api_usd` (with coverage), a `year_signature` (5-axis radar + archetype from the user's own strongest axis), a `creative_seed`, and `caveats`. Dig into the rest of the file only for charts (`temporal.daily_heatmap`, `hourly_24h`, `monthly`, `models.family_breakdown`, `tools.top_tools`).
 
 ### Truth rules (a wrong number kills the share)
 
 - Obey every line in `headline.caveats`.
+- **Hype, never rank.** Brag as loudly as you like about the user's own year, but no tiers/grades, no "beat my score", no "is your AI grinding harder than mine", no comparisons with other people, models, or tools that put anyone down. Every user should feel like the protagonist; nobody should feel like the bottom of a ladder.
 - `null` → skip the metric. Never invent, extrapolate, or round up to a nicer number.
 - Money: `estimated_api_usd` is a **lower bound** when `is_lower_bound` is true — say "at least \$X".
 - Time: `wall_clock_hours` = time the user was on; `agent_hours` = parallel work their agents did. Never call `agent_hours` "hours you coded".
@@ -65,7 +66,7 @@ Flags: `--scope metadata|prompts|deep`, `--projects public-github|none|all`, `--
 Raw URL: `https://raw.githubusercontent.com/klarkxy/year-of-agents/main/<path>`
 
 - `skills/creative-craft/SKILL.md` — stage rules, 12 data pairings, 7 transitions, 36 visual worlds (pick via `creative_seed`).
-- `skills/viral-share/SKILL.md` — Share Hub: copy-paste text packs, Reel Mode, PNG posters, mobile/WeChat fallbacks, the zero-install challenge prompt.
+- `skills/viral-share/SKILL.md` — Share Hub: copy-paste text packs, Reel Mode, PNG posters, mobile/WeChat fallbacks, the zero-install trigger prompt.
 - `skills/harness-adapters/SKILL.md` — harness paths and parsing rules (only if not using `collect.py`).
 - `skills/public-oss-privacy/SKILL.md` — full privacy spec (only if auditing or writing a custom collector).
 
@@ -77,7 +78,7 @@ Output: **one self-contained offline HTML file** (inline CSS/JS, no CDN, no netw
 
 1. Full-viewport slide deck (`100vw × 100dvh`), `←`/`→`/`Space`/click/swipe navigation, progress indicator.
 2. 6–9 cards. Card 1 is a cold open with **no numbers** — tease, don't spoil. Each card lands one punchline backed by a real number or pairing.
-3. A finale "trophy card": Year Title / archetype earned from ≥ 3 real axes, `agent_power.score` + `rarity`, 3–4 killer stats, generator badge (if allowed), and the challenge line.
+3. A finale "trophy card": Year Title / archetype earned from ≥ 3 real axes (riff on `year_signature.archetype`), 3–4 killer stats, generator badge (if allowed), and a warm invite ("make your own").
 4. One downloadable PNG poster (`<canvas>`, values read live from `#stats`).
 5. A share text copy button carrying the zero-install trigger prompt (see `viral-share`).
 

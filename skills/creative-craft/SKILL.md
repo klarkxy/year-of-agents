@@ -19,7 +19,7 @@ Use this file as fuel, not a checklist. No CSS templates, no fixed slide count.
 1. **Slide-deck suspense, never an endless scroll:** full-viewport cards (`100vw × 100dvh`), `←`/`→`/`Space`/click/swipe/debounced wheel. Card 1 is a **cold open with no numbers**; the big **Year Title / archetype** reveal is the climax.
 2. **Commit to one big idea:** one visual world from §4, executed all the way — kinetic typography, a palette shift per card, one or two tactile toys (foil tilt, physics drop, flip-card, rotary knob), copy that mixes hype with affectionate roasts. One committed idea beats ten half-finished effects.
 3. **One punchline per card:** each card lands one number or one collision of numbers, huge. Long lists and data/privacy footnotes go into a corner modal.
-4. **Built to forward:** a finale trophy card with real bragging rights — Year Title, `headline.agent_power.score` + `rarity` badge (`N`/`R`/`SR`/`SSR`/`UR`), 3–4 killer stats, a "beat my score" challenge — plus the Share Hub from `skills/viral-share/SKILL.md`. Build the root `SKILL.md` must-haves first; Reel Mode and extra posters come after.
+4. **Built to forward:** a finale trophy card that makes the user the hero — Year Title, `headline.year_signature.archetype` as the class reveal (the `axes` make a ready radar chart), 3–4 killer stats, a warm "make your own" invite — plus the Share Hub from `skills/viral-share/SKILL.md`. Build the root `SKILL.md` must-haves first; Reel Mode and extra posters come after.
 
 ---
 
@@ -40,7 +40,9 @@ Colliding 2–3 real fields makes screenshot moments. Skip any pairing whose inp
 11. **Sprint vs. Stamina** (`activity.longest_continuous.minutes` × `count_over_3h` × `streaks.longest_days`) — longest single sitting vs. longest unbroken streak. Use `longest_continuous`, not `marathon_sessions.longest_minutes` (that sums a session's active stretches across days).
 12. **Catchphrase Confessional** *(`--scope prompts`/`deep`)* (`prompt_insights.top_openers` × `top_terms` × `question_share_pct`) — roast their habits without exposing raw prompts.
 13. **Shipped Chapters** *(`public_repos`/`local_projects` + optional `session_highlights`)* — top projects and monthly themes as a "Season Finale" timeline.
-14. **Earned Climax Title** — fuse ≥ 3 axes (`agent_power.axes` is a ready-made radar chart) into an over-the-top **Year Title / archetype** with real receipts.
+14. **Earned Climax Title** — fuse ≥ 3 axes (`year_signature.axes` is a ready-made radar chart; `archetype` + `secondary_archetype` are your starting point) into an over-the-top **Year Title** with real receipts.
+
+**Roast the habits, crown the person.** Affectionate jokes about 4 AM sessions are great; anything that ranks the user against other people ("top 3%", "weaker than most", "is your AI grinding harder?") is out. Small numbers get spun as charm ("quality over quantity", "a sniper, not a machine gun"), never as a low score.
 
 ---
 
@@ -89,7 +91,7 @@ Colliding 2–3 real fields makes screenshot moments. Skip any pairing whose inp
 20. **Esoteric Tarot / Major Arcana Deck** — gold-foil 3D-flippable tarot cards (*The 4:55 AM Hermit*, *The 62-Day Tower*) with ornate SVG art.
 21. **Neon Arcade Cabinet / Pixel Boss Rush** — CRT scanlines, `"INSERT COIN"` Card 1, flashing high scores, pixel terrain from streaks.
 22. **Comic Book / Shonen Manga Action Panels** — jagged action frames, screaming speed lines on peak days, punchy speech-bubble roasts.
-23. **TCG Holographic Booster Pack** — rip-open booster animation + iridescent rainbow foil CSS tilt cards with `SR`/`SSR`/`UR` rarity stamps!
+23. **TCG Holographic Booster Pack** — rip-open booster animation + iridescent rainbow foil CSS tilt cards, one holo card per stat, each with its own foil stamp!
 24. **Expedition Board Game / Snakes & Ladders** — vibrant winding Jan–Dec game board with dice-roll event tiles and marathon boss squares.
 
 ### Retro & Avant-Garde Computing

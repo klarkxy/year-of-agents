@@ -41,10 +41,11 @@ year-of-agents/
 
 ## Privacy Guarantees & Opt-In Data Scope
 
-Before collecting anything, the root [`SKILL.md`](SKILL.md) asks **2 quick data-scope questions** (skipping automatically if you already specified your boundary or run headless):
+Before collecting anything, the root [`SKILL.md`](SKILL.md) asks **3 quick scope questions** (skipping automatically if you already specified your preferences or run headless):
 
 - **Data depth (`--scope`):** defaults to `metadata` (zero prompts or chat content). Opt in to `prompts` for scrubbed aggregate prompt-habit stats (zero raw sentences) or `deep` for monthly secret/code/path-redacted short topic snippets — always scrubbed inside `collect.py` before anything reaches LLM context.
 - **Project visibility (`--projects`):** defaults to `public-github` (fail-closed unauthenticated check exposes verified public GitHub OSS repos only; private/local folders stay anonymous counts). Opt in to `none --offline` (zero network, all anonymous) or `all` (sanitized leaf folder basenames only, parent paths still stripped).
+- **Generator credit:** defaults to showing this run's genuinely known `Harness · Model (Reasoning Effort)` badge on the finale/poster (or opt out to keep it hidden).
 - **Read-only local execution:** Never modifies harness files; locked SQLite databases (`-wal`/`-shm`) are copied to a temporary directory before reading.
 - **Honest telemetry:** Missing fields emit `null` instead of fabricated zeros.
 

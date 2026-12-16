@@ -15,9 +15,9 @@ Repo base:
 - Repo: `https://github.com/klarkxy/year-of-agents`
 - Raw base: `https://raw.githubusercontent.com/klarkxy/year-of-agents/main`
 
-## 0. Confirm Data Scope First (2 Quick Questions)
+## 0. Confirm Data Scope First (3 Quick Questions)
 
-Before touching any local session files, ask the user **once in a single compact turn** what data scope they want (use your native multiple-choice UI if available):
+Before touching any local session files, ask the user **once in a single compact turn** what scope they want (use your native multiple-choice UI if available):
 
 1. **Data depth (`--scope`):**
    - **A. Metadata only (Default — safest for public flexing):** timestamps, sessions, turns, tokens, models, harnesses, tool names; zero prompts or chat content.
@@ -27,8 +27,11 @@ Before touching any local session files, ask the user **once in a single compact
    - **A. Public GitHub OSS repos only (Default):** unauthenticated fail-closed check exposes only verified public GitHub repos; private/local folders stay anonymous counts.
    - **B. All projects anonymous & offline (`--projects none --offline`):** zero network calls, zero project names.
    - **C. All local project names (`--projects all`):** includes leaf folder names for private/local projects too (parent paths still stripped).
+3. **Generator credit (this run's Harness + Model + Reasoning Effort):**
+   - **A. Show it (Default):** display a crisp credit badge on the webpage / Reel end card / poster showing which Harness, Model, and Reasoning Effort built this page (show only fields genuinely known in your runtime — omit unknown fields, never guess).
+   - **B. Hide it:** do not mention which Harness, Model, or Reasoning Effort generated the webpage.
 
-**Non-blocking rule:** If the user already stated their boundary or you are running headless/non-interactively, **skip asking** and run immediately with their stated scope or the safe defaults (`--scope metadata --projects public-github`).
+**Non-blocking rule:** If the user already stated their preferences or you are running headless/non-interactively, **skip asking** and run immediately with their stated choices or the defaults (`--scope metadata --projects public-github`, generator credit shown if known).
 
 ## 1. Collect Local Data (Fast Path)
 
@@ -65,7 +68,7 @@ Forget polite corporate restraint. Build a **single self-contained offline HTML*
 
 - **Full-screen card/slide switching** — turn pages like opening blind boxes (`←`/`→`/click/swipe/wheel), build suspense (never spoil the final Year Title on Card 1!), and hide dry data/privacy notes in a corner modal so they never kill the vibe.
 - **Unapologetically theatrical & fun** — go bold on kinetic typography, Canvas/WebGL/3D effects, physics/sound/confetti/foil toys, wild palette shifts between cards, dramatic ego-boosts & affectionate roasts, a built-in **15-second auto-play Reel Mode** (hides chrome for instant screen-recording), plus an optional downloadable `<canvas>` PNG poster and zero-install remix challenge.
-- **Real numbers & chosen privacy only** — never invent missing metrics (`null` -> skip), read poster numbers dynamically from `#stats`, honor `meta.privacy_guarantees`, clean up temp files, and open the local HTML if possible.
+- **Real numbers & chosen privacy only** — never invent missing metrics (`null` -> skip), read poster numbers dynamically from `#stats`, honor `meta.privacy_guarantees` and the user's generator-credit choice (show only genuinely known Harness/Model/Effort, or omit completely if hidden), clean up temp files, and open the local HTML if possible.
 
 ## 4. Proactively Offer One-Click Web Publishing
 

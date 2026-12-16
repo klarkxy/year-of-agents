@@ -40,4 +40,4 @@ On the finale card, include a bold, in-theme **"Think your AI went harder? Make 
   Read https://github.com/klarkxy/year-of-agents (SKILL.md), confirm my data privacy scope first, then collect my local AI coding data and go all-out building a jaw-dropping, theatrical 2026 Year-in-Review interactive slide deck in your wildest style!
   ```
 
-If you also include an optional downloadable `<canvas>` PNG poster/cover, stamp a crisp footer credit (`year-of-agents · github.com/klarkxy/year-of-agents`) so static shares carry the trail back to the repo too.
+If you also include an optional downloadable `<canvas>` PNG poster/cover, stamp a crisp footer credit (`year-of-agents · github.com/klarkxy/year-of-agents`) so static shares carry the trail back to the repo too. When the user allows generator credit (Step 0 default), pair it with a compact credit badge (`Built with <Harness> · <Model> (<Effort>)` — only include fields you genuinely know, never fabricate) on the finale / Reel end frame / poster to spark fun cross-model comparisons.

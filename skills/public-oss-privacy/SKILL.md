@@ -1,37 +1,39 @@
 ---
 name: year-of-agents-public-oss-privacy
 description: >-
-  On-demand privacy and fail-closed public GitHub OSS verification rules for year-of-agents. Load
-  when writing a custom collector, auditing privacy guarantees, or checking what project metadata
-  is safe to surface in a shareable Year-in-Review webpage.
+  On-demand privacy, data-scope tiers, secret-scrubbing, and fail-closed public GitHub OSS
+  verification rules for year-of-agents. Load when writing a custom collector, auditing privacy
+  guarantees, or verifying what metadata is safe to emit across metadata/prompts/deep scopes.
 ---
 
-# Privacy & Fail-Closed Public GitHub OSS Rules
+# Privacy Tiers, Scrubbing & Fail-Closed Public GitHub Rules
 
-Everything emitted into `year-of-agents-stats.json` (and the resulting webpage) follows one rule: **public information is welcome to celebrate; private information never leaves raw logs**.
+Everything emitted into `year-of-agents-stats.json` obeys explicit user consent from the 2-question pre-flight check, enforced structurally inside `scripts/collect.py`.
 
-## 1. Strict Metadata-Only Boundary
+## 1. Data Depth Tiers (`--scope`)
 
-- **Never read raw logs into LLM context.** Parse session files strictly inside a local read-only script and hand the agent only the compact aggregated JSON.
-- **Never extract or emit:**
-  - Conversation prompts, assistant replies, thinking traces, or code snippets.
-  - Tool call arguments or outputs (collect **tool names and counts only**).
-  - API keys, tokens, cookies, environment variables, or local filesystem paths (`C:\Users\...`, `/Users/...`, `/home/...`).
-  - Unverified or private project/directory names.
-- **Honest nulls:** When a harness does not record tokens, models, or costs, emit `null` instead of guessing or emitting misleading zeros.
+- **Never read raw logs into LLM context**, even in `prompts` or `deep` mode. Parse and scrub strictly inside the local read-only collector script first.
+- **`--scope metadata` (default):**
+  - Strictly timestamps, session/turn counts, token/cache/cost figures, model names, harness IDs, and **tool names/counts only**.
+  - `prompt_insights` and `session_highlights` are `null`.
+- **`--scope prompts` (opt-in):**
+  - Reads user prompt text strictly in memory inside `collect.py`, passes it through the mandatory scrubber, and emits **aggregate habit stats only** (`prompt_insights`: counts, length stats, language mix, question ratio, scrubbed top terms & short catchphrase openers `<= 12` chars). Zero raw prompt sentences are emitted.
+- **`--scope deep` (opt-in):**
+  - Includes `prompt_insights` plus `session_highlights`: up to 36–48 monthly stratified short topic snippets (`<= 90` chars each), strictly scrubbed of code blocks, secrets, emails, and local paths. Never emits assistant replies or full transcripts.
+- **Mandatory Scrubber (always runs for `prompts` and `deep`):**
+  - Strips fenced code blocks (`` ```...``` ``) and long inline code.
+  - Redacts API keys/tokens (`sk-`, `gho_`, `ghp_`, `github_pat_`, `xox*`, `AIza`, `AKIA`, JWT `eyJ...`, `Bearer ...`, PEM private keys, `api_key/token/secret/password=` assignments, URL `user:pass@`), email addresses, and local absolute paths (`C:\...`, `H:\...`, `/Users/...`, `/home/...`).
+- **Honest nulls:** Missing metrics emit `null` instead of fabricated zeros.
 
-## 2. Fail-Closed Public GitHub OSS Verification
+## 2. Project Visibility Modes (`--projects`)
 
-Public open-source GitHub repositories are public information and great to showcase in a Year-in-Review. To guarantee private, company, or local-only repos can never leak:
-
-1. **Read-only `.git/config` walk-up:**
-   - Given an existing local working directory `cwd`, walk upward to `.git/config` (supporting worktree `.git` `gitdir:` pointers) and read `[remote "..."]` URLs only. Never inspect git commits, diffs, or source files.
-   - Prefer `origin`, falling back to any `github.com` remote.
-   - Strip any embedded URL userinfo/credentials (`https://token@github.com/...`) and `.git` suffix in memory. Ignore all non-`github.com` hosts. Validate slugs strictly against `^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`.
-2. **Strictly unauthenticated verification:**
-   - With `--offline`, make **zero** outbound requests and treat all projects as anonymous (`projects.public_repos: []`).
-   - Otherwise, check candidate `owner/repo` slugs (top 50 by session count) via **unauthenticated** `HEAD https://github.com/<owner>/<repo>` (~3s timeout, **zero** `Authorization` headers, never reading `GITHUB_TOKEN`, `GH_TOKEN`, or `gh` CLI credentials).
-   - Emit a repo in `projects.public_repos` **only** when HTTP status is `200` and the final URL stays on `https://github.com/<owner>/<repo>` (not redirected to `/login`).
-   - Optional enrichment (top 10 verified repos) uses unauthenticated `GET https://api.github.com/repos/<owner>/<repo>` verifying `private is False` for `language` and `stars`, falling back to `null` on rate limits or errors.
-3. **Fail closed on everything else:**
-   - Any `404`, `403`, `/login` redirect, timeout, DNS failure, deleted directory, non-git folder, or non-GitHub host stays hashed with a per-run random salt in memory and appears only in `projects` totals, distribution buckets, and concentration percentages.
+- **`--projects public-github` (default — fail-closed):**
+  1. Walk up from existing local `cwd` directories to read `.git/config` (or worktree `gitdir:` pointers) for `[remote "..."]` URLs only (prefer `origin`, fallback to any `github.com` remote). Never read git commits, diffs, or source files.
+  2. Strip embedded credentials and `.git` suffix in memory, ignore all non-`github.com` hosts, and validate slugs strictly against `^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`.
+  3. Unless `--offline` is set, verify candidate slugs (top 50 by session count) via **strictly unauthenticated** `HEAD https://github.com/<owner>/<repo>` (6s timeout, up to 2 retries on transient network timeout ONLY, **zero** `Authorization` headers, never reading `GITHUB_TOKEN`, `GH_TOKEN`, or `gh` CLI credentials).
+  4. Emit in `projects.public_repos` **only** on HTTP `200` staying on `https://github.com/<owner>/<repo>` (never `/login` redirect). Optional top-10 unauthenticated `api.github.com` enrichment checks `private is False` with `null` fallback.
+  5. Everything else (`404`, `403`, `/login`, timeout, deleted dir, non-git dir, non-GitHub host) **fails closed** into per-run salted in-memory hashes (anonymous counts & buckets only).
+- **`--projects none` (or `--offline`):**
+  - Zero outbound GitHub requests; `public_repos: []`, `local_projects: null`; all projects stay anonymous counts and distribution buckets.
+- **`--projects all` (opt-in personal edition):**
+  - Emits `projects.local_projects` (top 30 by sessions) using **sanitized leaf directory basenames only** — parent filesystem paths are still stripped, and `meta.privacy_guarantees.private_project_names_omitted` is set to `false` so downstream pages can display a discreet reminder before public sharing.

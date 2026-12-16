@@ -52,6 +52,8 @@ class CollectTests(unittest.TestCase):
         sources: list[str] | None = None,
         offline: bool = True,
         http_fetch: collect.HttpFetchFn | None = None,
+        scope: str = "metadata",
+        projects_mode: str = "public-github",
     ) -> dict:
         return collect.collect_all(
             target_year=year,
@@ -63,6 +65,8 @@ class CollectTests(unittest.TestCase):
             now_utc=datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc),
             offline=offline,
             http_fetch=http_fetch,
+            scope=scope,
+            projects_mode=projects_mode,
         )
 
     def test_claude_code_dedup_and_tools(self) -> None:
@@ -1158,6 +1162,390 @@ class CollectTests(unittest.TestCase):
         )
         self.assertEqual(proj["public_repos"][0]["repo"], "octocat/Hello-World")
         self.assertEqual(proj["public_repos"][0]["sessions"], 2)
+
+    def test_scope_metadata_zero_content_and_privacy_guarantees(self) -> None:
+        _write_jsonl(
+            self.home / ".claude" / "projects" / "p-meta" / "s1.jsonl",
+            [
+                {
+                    "type": "user",
+                    "sessionId": "s-meta-1",
+                    "timestamp": "2026-04-10T10:00:00Z",
+                    "cwd": "C:/Users/alice/secret-client-repo",
+                    "message": {
+                        "role": "user",
+                        "content": "CANARY_RAW_PROMPT sk-secret1234567890 C:\\Users\\alice\\secret.py",
+                    },
+                }
+            ],
+        )
+        stats = self._run(year=2026, sources=["claude_code"], scope="metadata")
+        self.assertIsNone(stats["prompt_insights"])
+        self.assertIsNone(stats["session_highlights"])
+        self.assertIsNone(stats["projects"]["local_projects"])
+        pg = stats["meta"]["privacy_guarantees"]
+        self.assertEqual(pg["scope"], "metadata")
+        self.assertEqual(pg["projects_mode"], "public-github")
+        self.assertTrue(pg["content_stripped"])
+        self.assertTrue(pg["secrets_redacted"])
+        self.assertTrue(pg["paths_anonymized"])
+        self.assertTrue(pg["private_project_names_omitted"])
+        self.assertTrue(pg["public_github_only"])
+        serialized = json.dumps(stats)
+        for leak in ("CANARY_RAW_PROMPT", "sk-secret1234567890", "secret-client-repo", "alice"):
+            self.assertNotIn(leak, serialized)
+
+    def test_scrubbing_helpers_comprehensive(self) -> None:
+        raw = (
+            "<system-reminder>HIDDEN_SYSTEM</system-reminder>\n"
+            "Fix auth using `very_long_inline_code_span_with_secret_stuff()` and\n"
+            "```python\napi_key = 'sk-insidecode123456'\n```\n"
+            "Keys: sk-proj-abc12345678 gho_1234567890abc ghp_1234567890xyz "
+            "github_pat_11ABCDEF012345 xoxb-12345-67890-abcdef AIzaSyD1234567890abc "
+            "AKIAIOSFODNN7EXAMPLE eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.sig123 "
+            "Bearer my_bearer_token_999\n"
+            "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\n-----END RSA PRIVATE KEY-----\n"
+            "api_key=supersecret99 password='my_pass_123' https://admin:s3cr3t@corp.internal/git\n"
+            "Mail alice.dev@secretcorp.com\n"
+            "Paths: C:\\Users\\alice\\AppData\\Local\\app.py H:\\Code\\my-proj\\main.py "
+            "/Users/bob/proj/a.ts /home/dev/work/b.py ~/secrets/key.pem"
+        )
+        scrubbed = collect.scrub_prompt_text(raw)
+        for forbidden in (
+            "HIDDEN_SYSTEM",
+            "very_long_inline_code",
+            "insidecode",
+            "sk-proj-",
+            "gho_",
+            "ghp_",
+            "github_pat_",
+            "xoxb-",
+            "AIza",
+            "AKIA",
+            "eyJhbG",
+            "Bearer",
+            "PRIVATE KEY",
+            "MIIEowIBAAKCAQEA",
+            "supersecret99",
+            "my_pass_123",
+            "admin:s3cr3t",
+            "alice.dev@secretcorp.com",
+            "C:\\Users",
+            "H:\\Code",
+            "AppData",
+            "/Users/bob",
+            "/home/dev",
+            "~/secrets",
+        ):
+            self.assertNotIn(forbidden, scrubbed)
+        self.assertIn("[REDACTED]", scrubbed)
+        self.assertIn("[EMAIL]", scrubbed)
+        self.assertIn("[PATH]", scrubbed)
+
+        # Basename sanitization checks
+        self.assertEqual(collect.sanitize_project_basename("H:\\Code\\year-of-agents"), "year-of-agents")
+        self.assertEqual(collect.sanitize_project_basename("/Users/bob/confidential-project"), "confidential-project")
+        self.assertEqual(collect.sanitize_project_basename("file:///c%3A/Code/demo-app"), "demo-app")
+        self.assertEqual(collect.sanitize_project_basename("C:\\Users\\alice"), "(home)")
+        self.assertIsNone(collect.sanitize_project_basename("C:\\Users\\alice\\AppData\\Local\\Temp"))
+        self.assertIsNone(collect.sanitize_project_basename("C--Users-alice-Code-app"))
+        self.assertIsNone(collect.sanitize_project_basename("0123456789abcdef0123456789abcdef"))
+
+    def test_scope_prompts_insights_and_zero_raw_leaks(self) -> None:
+        _write_jsonl(
+            self.home / ".claude" / "projects" / "p1" / "s1.jsonl",
+            [
+                {
+                    "type": "user",
+                    "sessionId": "s1",
+                    "timestamp": "2026-03-01T10:00:00Z",
+                    "cwd": "C:/Users/alice/my-app",
+                    "message": {
+                        "role": "user",
+                        "content": [
+                            {
+                                "type": "text",
+                                "text": "Fix the authentication timeout in C:\\Users\\alice\\auth.py with sk-secret12345678?",
+                            },
+                            {"type": "tool_result", "tool_use_id": "t1", "content": "CANARY_TOOL_RESULT_SECRET"},
+                        ],
+                    },
+                },
+                {
+                    "type": "user",
+                    "sessionId": "s1",
+                    "timestamp": "2026-03-01T10:05:00Z",
+                    "message": {
+                        "role": "user",
+                        "content": "Fix the authentication retry logic in /home/alice/retry.py",
+                    },
+                },
+            ],
+        )
+        _write_jsonl(
+            self.home / ".codex" / "sessions" / "2026" / "03" / "rollout-c1.jsonl",
+            [
+                {"timestamp": "2026-03-02T11:00:00Z", "type": "session_meta", "payload": {"id": "c1", "cwd": "/Users/bob/api"}},
+                {
+                    "timestamp": "2026-03-02T11:00:05Z",
+                    "type": "response_item",
+                    "payload": {
+                        "type": "message",
+                        "role": "user",
+                        "content": [{"type": "input_text", "text": "帮我重构登录模块，为什么会超时？"}],
+                    },
+                },
+                {
+                    "timestamp": "2026-03-02T11:00:10Z",
+                    "type": "response_item",
+                    "payload": {
+                        "type": "message",
+                        "role": "user",
+                        "content": "帮我重构一下 pytest 报错，Bearer tok_supersecret999\n```python\nsecret='ghp_1234567890ab'\n```",
+                    },
+                },
+            ],
+        )
+
+        stats = self._run(year=2026, sources=["claude_code", "codex"], scope="prompts")
+        self.assertIsNone(stats["session_highlights"])
+        pg = stats["meta"]["privacy_guarantees"]
+        self.assertEqual(pg["scope"], "prompts")
+        self.assertFalse(pg["content_stripped"])
+        self.assertTrue(pg["secrets_redacted"])
+        self.assertTrue(pg["paths_anonymized"])
+
+        pi = stats["prompt_insights"]
+        self.assertIsNotNone(pi)
+        self.assertEqual(pi["prompts_analyzed"], 4)
+        self.assertGreater(pi["avg_chars"], 0)
+        self.assertGreater(pi["median_chars"], 0)
+        self.assertGreaterEqual(pi["max_chars"], pi["avg_chars"])
+        self.assertEqual(pi["question_share_pct"], 50.0)
+        lm = pi["language_mix"]
+        self.assertAlmostEqual(lm["cjk_pct"] + lm["latin_pct"] + lm["mixed_pct"], 100.0, delta=0.5)
+        self.assertGreater(lm["latin_pct"], 0)
+        self.assertGreater(lm["cjk_pct"], 0)
+        self.assertGreater(lm["mixed_pct"], 0)
+
+        terms = {t["term"]: t["count"] for t in pi["top_terms"]}
+        self.assertIn("authentication", terms)
+        self.assertEqual(terms["authentication"], 2)
+        for bad_term in ("redacted", "path", "email", "sk-secret", "ghp_", "bearer"):
+            self.assertNotIn(bad_term, terms)
+
+        self.assertTrue(len(pi["top_openers"]) >= 1)
+        for op in pi["top_openers"]:
+            self.assertLessEqual(len(op["opener"]), 12)
+        openers_map = {o["opener"]: o["count"] for o in pi["top_openers"]}
+        self.assertIn("fix the", openers_map)
+        self.assertEqual(openers_map["fix the"], 2)
+
+        serialized = json.dumps(stats, ensure_ascii=False)
+        for leak in (
+            "Fix the authentication timeout",
+            "CANARY_TOOL_RESULT_SECRET",
+            "sk-secret12345678",
+            "ghp_1234567890ab",
+            "Bearer",
+            "tok_supersecret999",
+            "C:\\Users\\alice",
+            "/home/alice",
+        ):
+            self.assertNotIn(leak, serialized)
+
+    def test_scope_deep_stratified_highlights_and_caps(self) -> None:
+        # 6 sessions in 2026-01 (varying turn counts) + 2 sessions in 2026-02
+        for idx in range(1, 7):
+            rows = [
+                {
+                    "type": "user",
+                    "sessionId": f"jan-{idx}",
+                    "timestamp": f"2026-01-{idx:02d}T10:00:00Z",
+                    "message": {
+                        "role": "user",
+                        "content": (
+                            f"Jan task {idx} with sk-key12345678 and C:\\Users\\dev\\file.py "
+                            + ("extra context words " * 6)
+                        ),
+                    },
+                }
+            ]
+            for t in range(idx):
+                rows.append(
+                    {
+                        "type": "assistant",
+                        "sessionId": f"jan-{idx}",
+                        "timestamp": f"2026-01-{idx:02d}T10:0{t + 1}:00Z",
+                        "message": {
+                            "id": f"m-{idx}-{t}",
+                            "model": "claude-sonnet-4",
+                            "content": [{"type": "text", "text": "CANARY_ASSISTANT_REPLY"}],
+                        },
+                    }
+                )
+            _write_jsonl(self.home / ".claude" / "projects" / "p1" / f"jan-{idx}.jsonl", rows)
+
+        for idx in range(1, 3):
+            _write_jsonl(
+                self.home / ".claude" / "projects" / "p1" / f"feb-{idx}.jsonl",
+                [
+                    {
+                        "type": "user",
+                        "sessionId": f"feb-{idx}",
+                        "timestamp": f"2026-02-{idx:02d}T09:00:00Z",
+                        "message": {"role": "user", "content": f"Feb debug {idx} email bob@secret.org"},
+                    }
+                ],
+            )
+
+        stats = self._run(year=2026, sources=["claude_code"], scope="deep")
+        self.assertIsNotNone(stats["prompt_insights"])
+        highlights = stats["session_highlights"]
+        self.assertIsNotNone(highlights)
+        # 4 capped from Jan + 2 from Feb = 6
+        self.assertEqual(len(highlights), 6)
+        jan_items = [h for h in highlights if h["month"] == "2026-01"]
+        self.assertEqual(len(jan_items), 4)
+        # Highest-activity sessions (turns 4,5,6,7 -> jan-3..jan-6) chosen
+        self.assertEqual(sorted(h["turns"] for h in jan_items), [4, 5, 6, 7])
+        for h in highlights:
+            self.assertEqual(set(h.keys()), {"month", "date", "harness", "turns", "topic_snippet"})
+            self.assertLessEqual(len(h["topic_snippet"]), 90)
+        serialized = json.dumps(stats)
+        for leak in ("CANARY_ASSISTANT_REPLY", "sk-key12345678", "C:\\Users\\dev", "bob@secret.org"):
+            self.assertNotIn(leak, serialized)
+
+        # Multi-year (>12 months) must cap total highlights at <= 48
+        for yr, m_list in ((2025, range(1, 13)), (2026, range(3, 8))):
+            for m in m_list:
+                for k in range(1, 5):
+                    _write_jsonl(
+                        self.home / ".claude" / "projects" / "p1" / f"cap-{yr}-{m}-{k}.jsonl",
+                        [
+                            {
+                                "type": "user",
+                                "sessionId": f"cap-{yr}-{m}-{k}",
+                                "timestamp": f"{yr}-{m:02d}-0{k}T12:00:00Z",
+                                "message": {"role": "user", "content": f"Topic {yr}-{m}-{k}"},
+                            }
+                        ],
+                    )
+        stats_all = self._run(year=None, sources=["claude_code"], scope="deep")
+        self.assertLessEqual(len(stats_all["session_highlights"]), 48)
+        self.assertGreaterEqual(len(stats_all["session_highlights"]), 36)
+
+    def test_projects_none_and_all_modes_and_cli(self) -> None:
+        pub_dir = self.home / "Code" / "oss-public"
+        (pub_dir / ".git").mkdir(parents=True)
+        (pub_dir / ".git" / "config").write_text(
+            '[remote "origin"]\n\turl = https://github.com/octocat/hello-world.git\n',
+            encoding="utf-8",
+        )
+        priv_dir = self.home / "Work" / "private-payroll"
+        priv_dir.mkdir(parents=True)
+        appdata_dir = self.home / "AppData" / "Local" / "scratch-ws"
+        appdata_dir.mkdir(parents=True)
+
+        _write_jsonl(
+            self.home / ".claude" / "projects" / "p-pub" / "s1.jsonl",
+            [
+                {"type": "user", "sessionId": "s1", "timestamp": "2026-05-01T10:00:00Z", "cwd": str(pub_dir)},
+                {"type": "user", "sessionId": "s1b", "timestamp": "2026-05-02T10:00:00Z", "cwd": str(pub_dir)},
+            ],
+        )
+        _write_jsonl(
+            self.home / ".claude" / "projects" / "p-priv" / "s2.jsonl",
+            [{"type": "user", "sessionId": "s2", "timestamp": "2026-05-03T10:00:00Z", "cwd": str(priv_dir)}],
+        )
+        _write_jsonl(
+            self.home / ".claude" / "projects" / "p-app" / "s3.jsonl",
+            [{"type": "user", "sessionId": "s3", "timestamp": "2026-05-04T10:00:00Z", "cwd": str(appdata_dir)}],
+        )
+
+        calls: list[tuple[str, str]] = []
+
+        def fake_fetch(method: str, url: str, timeout: float) -> tuple[int, str, bytes]:
+            calls.append((method, url))
+            if method == "HEAD" and url == "https://github.com/octocat/hello-world":
+                return (200, url, b"")
+            if method == "GET" and url == "https://api.github.com/repos/octocat/hello-world":
+                return (
+                    200,
+                    url,
+                    json.dumps({"full_name": "octocat/Hello-World", "private": False, "language": "Python", "stargazers_count": 42}).encode("utf-8"),
+                )
+            return (404, url, b"")
+
+        # 1) --projects none: zero GitHub requests even when offline=False
+        stats_none = self._run(
+            year=2026,
+            sources=["claude_code"],
+            offline=False,
+            http_fetch=fake_fetch,
+            projects_mode="none",
+        )
+        self.assertEqual(calls, [])
+        self.assertEqual(stats_none["projects"]["public_repos"], [])
+        self.assertEqual(stats_none["projects"]["public_github_count"], 0)
+        self.assertEqual(stats_none["projects"]["public_github_workspaces"], 0)
+        self.assertIsNone(stats_none["projects"]["local_projects"])
+        pg_none = stats_none["meta"]["privacy_guarantees"]
+        self.assertEqual(pg_none["projects_mode"], "none")
+        self.assertTrue(pg_none["private_project_names_omitted"])
+        self.assertFalse(pg_none["public_github_only"])
+
+        # 2) --projects all: keeps public_repos AND emits basename-only local_projects
+        stats_all = self._run(
+            year=2026,
+            sources=["claude_code"],
+            offline=False,
+            http_fetch=fake_fetch,
+            projects_mode="all",
+        )
+        self.assertTrue(len(calls) > 0)
+        self.assertEqual(stats_all["projects"]["public_github_count"], 1)
+        lp = stats_all["projects"]["local_projects"]
+        self.assertIsNotNone(lp)
+        names = {p["name"]: p for p in lp}
+        self.assertEqual(set(names.keys()), {"oss-public", "private-payroll"})
+        self.assertTrue(names["oss-public"]["is_public_github"])
+        self.assertEqual(names["oss-public"]["sessions"], 2)
+        self.assertFalse(names["private-payroll"]["is_public_github"])
+        self.assertEqual(names["private-payroll"]["sessions"], 1)
+        pg_all = stats_all["meta"]["privacy_guarantees"]
+        self.assertEqual(pg_all["projects_mode"], "all")
+        self.assertFalse(pg_all["private_project_names_omitted"])
+        self.assertFalse(pg_all["public_github_only"])
+
+        # Ensure parent directory paths never leak in local_projects
+        serialized_lp = json.dumps(lp)
+        for leak in (str(self.home), "Code", "Work", "AppData", "scratch-ws", "/", "\\"):
+            self.assertNotIn(leak, serialized_lp)
+
+        # 3) CLI parsing test for --scope and --projects
+        out_fp = self.home / "out" / "cli_scope.json"
+        rc = collect.main(
+            [
+                "--year",
+                "2026",
+                "--output",
+                str(out_fp),
+                "--sources",
+                "aider",
+                "--scope",
+                "deep",
+                "--projects",
+                "none",
+            ]
+        )
+        self.assertEqual(rc, 0)
+        cli_data = json.loads(out_fp.read_text(encoding="utf-8"))
+        self.assertEqual(cli_data["meta"]["privacy_guarantees"]["scope"], "deep")
+        self.assertEqual(cli_data["meta"]["privacy_guarantees"]["projects_mode"], "none")
+        self.assertIsNotNone(cli_data["prompt_insights"])
+        self.assertEqual(cli_data["session_highlights"], [])
+        self.assertIsNone(cli_data["projects"]["local_projects"])
 
 
 if __name__ == "__main__":

@@ -25,6 +25,7 @@ import re
 import secrets
 import shutil
 import sqlite3
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -48,6 +49,13 @@ GITHUB_VERIFY_TIMEOUT_SECONDS = 6.0
 GITHUB_VERIFY_MAX_RETRIES = 2
 GITHUB_VERIFY_RETRY_BACKOFF_SECONDS = 0.25
 GITHUB_SLUG_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+VALID_SCOPES = ("metadata", "prompts", "deep")
+VALID_PROJECTS_MODES = ("public-github", "none", "all")
+MAX_SESSION_HIGHLIGHTS = 48
+HIGHLIGHTS_PER_MONTH = 4
+MAX_LOCAL_PROJECTS = 30
+MAX_SNIPPET_CHARS = 90
+MAX_OPENER_CHARS = 12
 
 # Public API pricing in USD per 1M tokens:
 # (lowercase substring pattern, input_usd, output_usd, cache_read_usd, cache_write_usd)
@@ -209,6 +217,231 @@ def infer_provider(model: str) -> str | None:
 def safe_error_label(exc: Exception) -> str:
     """Return exception class name only so local paths in messages are never emitted."""
     return f"error:{type(exc).__name__}"
+
+
+# ---------------------------------------------------------------------------
+# Structural secret / PII / code scrubbing & prompt analytics (scope != metadata)
+# ---------------------------------------------------------------------------
+
+_SYSTEM_TAG_BLOCKS_RE = re.compile(
+    r"<(?:system-reminder|environment_context|user_instructions|permissions\s+instructions|"
+    r"INSTRUCTIONS|app-context|environment_details|local-command-stdout|local-command-stderr|"
+    r"local-command-caveat|command-message|command-name|command-args)\b[^>]*>[\s\S]*?"
+    r"</(?:system-reminder|environment_context|user_instructions|permissions\s+instructions|"
+    r"INSTRUCTIONS|app-context|environment_details|local-command-stdout|local-command-stderr|"
+    r"local-command-caveat|command-message|command-name|command-args)>",
+    flags=re.IGNORECASE,
+)
+_TASK_TAG_RE = re.compile(r"</?task\b[^>]*>", flags=re.IGNORECASE)
+_FENCED_CODE_BACKTICK_RE = re.compile(r"```[\s\S]*?(?:```|$)")
+_FENCED_CODE_TILDE_RE = re.compile(r"~~~[\s\S]*?(?:~~~|$)")
+_LONG_INLINE_CODE_DOUBLE_RE = re.compile(r"``[^`\n]{24,}``")
+_LONG_INLINE_CODE_RE = re.compile(r"`[^`\n]{24,}`")
+
+_PEM_PRIVATE_KEY_RE = re.compile(
+    r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)",
+    flags=re.IGNORECASE,
+)
+_URL_USERINFO_RE = re.compile(
+    r"([a-zA-Z][a-zA-Z0-9+.-]*://)[^/\s:@]+:[^/\s@]+@"
+)
+_BEARER_RE = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{6,}")
+_SECRET_ASSIGN_QUOTED_RE = re.compile(
+    r"(?i)\b(api[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|client[_-]?secret|"
+    r"secret[_-]?key|private[_-]?key|api[_-]?secret|token|secret|password|passwd|pwd)"
+    r"\s*([:=])\s*([\"'])[^\"'\n]+\3"
+)
+_SECRET_ASSIGN_UNQUOTED_RE = re.compile(
+    r"(?i)\b(api[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|client[_-]?secret|"
+    r"secret[_-]?key|private[_-]?key|api[_-]?secret|token|secret|password|passwd|pwd)"
+    r"\s*([:=])\s*[^\s\"';,)}\]]+"
+)
+_KNOWN_TOKEN_RE = re.compile(
+    r"(?<![A-Za-z0-9_-])(?:"
+    r"sk-[A-Za-z0-9_-]{6,}|"
+    r"gh[opusr]_[A-Za-z0-9_]{6,}|"
+    r"github_pat_[A-Za-z0-9_]{6,}|"
+    r"xox[baprs]-[A-Za-z0-9-]{6,}|"
+    r"AIza[0-9A-Za-z_-]{10,}|"
+    r"A(?:KIA|SIA)[0-9A-Z]{10,}|"
+    r"eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}(?:\.[A-Za-z0-9_-]*)?|"
+    r"eyJ[A-Za-z0-9_.-]{16,}"
+    r")"
+)
+_EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
+_WIN_QUOTED_PATH_RE = re.compile(r"([\"'])[A-Za-z]:[/\\][^\"'\n]+\1")
+_WIN_PATH_RE = re.compile(r"(?<![A-Za-z0-9_])[A-Za-z]:(?:[/\\][^\s\"'`<>|*?,;)\]]*)+")
+_UNC_PATH_RE = re.compile(r"\\\\[A-Za-z0-9_.-]+\\[^\s\"'`<>|*?,;)\]]*")
+_ENV_PATH_RE = re.compile(r"%[A-Za-z0-9_]+%(?:[/\\][^\s\"'`<>|*?,;)\]]*)*|\$HOME(?:/[^\s\"'`<>|*?,;)\]]*)*")
+_UNIX_PATH_RE = re.compile(
+    r"(?:^|(?<=[\s(\[\"'=,]))(?:"
+    r"/(?:Users|home|etc|var|tmp|opt|root|private|Volumes|mnt)(?:/[^\s\"'`<>|*?,;)\]]*)?|"
+    r"~(?:/[^\s\"'`<>|*?,;)\]]*)?"
+    r")"
+)
+_APPDATA_PATH_RE = re.compile(r"(?i)\bAppData(?:[/\\][^\s\"'`<>|*?,;)\]]*)*")
+
+_PLACEHOLDER_RE = re.compile(r"\[(?:REDACTED|PATH|EMAIL)\]")
+_CJK_CHAR_RE = re.compile(r"[\u4e00-\u9fff\u3400-\u4dbf\u3040-\u30ff\uac00-\ud7af]")
+_LATIN_CHAR_RE = re.compile(r"[A-Za-z]")
+_CJK_RUN_RE = re.compile(r"[\u4e00-\u9fff]{2,}")
+_CJK_PARTICLE_SPLIT_RE = re.compile(
+    r"[的了是在和与或把被给让将对从到向往吗呢吧啊呀着过很太也都就才再又还不没我你他她它这那个些里中上下]+"
+)
+_LATIN_TOKEN_RE = re.compile(r"[A-Za-z][A-Za-z0-9_-]{1,31}")
+_LEADING_BULLET_RE = re.compile(r"^(?:[-*•]+|\d+[.)])\s*")
+
+_LATIN_STOPWORDS = frozenset({
+    "the", "and", "for", "with", "this", "that", "from", "have", "has", "had",
+    "just", "like", "make", "want", "need", "please", "help", "can", "you", "your",
+    "yours", "are", "was", "were", "been", "being", "will", "would", "could",
+    "should", "what", "when", "where", "which", "who", "whom", "how", "why",
+    "into", "onto", "upon", "about", "after", "before", "between", "through",
+    "during", "under", "above", "below", "only", "also", "then", "than", "some",
+    "more", "most", "other", "such", "here", "there", "they", "them", "their",
+    "our", "ours", "out", "off", "over", "all", "any", "but", "not", "yes", "now",
+    "use", "using", "used", "let", "lets", "see", "way", "one", "two", "get", "got",
+    "set", "put", "add", "run", "try", "does", "did", "done", "doing", "its", "it",
+    "is", "be", "to", "of", "in", "on", "at", "by", "or", "an", "as", "we", "do",
+    "if", "my", "so", "no", "up", "me", "he", "she", "us", "hi", "hello", "hey",
+    "ok", "okay", "thanks", "thank", "true", "false", "null", "none", "undefined",
+    "redacted", "path", "email", "code", "file", "files", "line", "lines", "http",
+    "https", "www", "com", "org", "net", "io",
+})
+
+_CJK_STOPWORDS = frozenset({
+    "一下", "一些", "一个", "一样", "一直", "一起", "已经", "可以", "可能", "不是",
+    "没有", "这个", "那个", "这些", "那些", "这里", "那里", "什么", "怎么", "为什么",
+    "如何", "能否", "是否", "帮我", "帮忙", "麻烦", "请问", "现在", "目前", "然后",
+    "因为", "所以", "如果", "但是", "而且", "或者", "以及", "关于", "需要", "应该",
+    "直接", "重新", "继续", "还是", "或者", "自己", "我们", "你们", "他们", "问题",
+    "东西", "地方", "时候", "看看", "看下", "确认", "检查", "处理", "进行", "使用",
+})
+
+
+def strip_code_and_system_blocks(text: str) -> str:
+    """Strip harness XML blocks, fenced code blocks, and long inline code spans."""
+    if not text:
+        return ""
+    cleaned = _SYSTEM_TAG_BLOCKS_RE.sub(" ", text)
+    cleaned = _TASK_TAG_RE.sub(" ", cleaned)
+    cleaned = _FENCED_CODE_BACKTICK_RE.sub(" ", cleaned)
+    cleaned = _FENCED_CODE_TILDE_RE.sub(" ", cleaned)
+    cleaned = _LONG_INLINE_CODE_DOUBLE_RE.sub(" ", cleaned)
+    cleaned = _LONG_INLINE_CODE_RE.sub(" ", cleaned)
+    return cleaned
+
+
+def redact_secrets_and_pii(text: str) -> str:
+    """Redact API keys, JWTs, Bearer/PEM secrets, URL userinfo, emails, and local paths."""
+    if not text:
+        return ""
+    cleaned = _PEM_PRIVATE_KEY_RE.sub("[REDACTED]", text)
+    cleaned = _URL_USERINFO_RE.sub(r"\1[REDACTED]@", cleaned)
+    cleaned = _BEARER_RE.sub("[REDACTED]", cleaned)
+    cleaned = _SECRET_ASSIGN_QUOTED_RE.sub(r"\1\2[REDACTED]", cleaned)
+    cleaned = _SECRET_ASSIGN_UNQUOTED_RE.sub(r"\1\2[REDACTED]", cleaned)
+    cleaned = _KNOWN_TOKEN_RE.sub("[REDACTED]", cleaned)
+    cleaned = _EMAIL_RE.sub("[EMAIL]", cleaned)
+    cleaned = _WIN_QUOTED_PATH_RE.sub(r"\1[PATH]\1", cleaned)
+    cleaned = _WIN_PATH_RE.sub("[PATH]", cleaned)
+    cleaned = _UNC_PATH_RE.sub("[PATH]", cleaned)
+    cleaned = _ENV_PATH_RE.sub("[PATH]", cleaned)
+    cleaned = _UNIX_PATH_RE.sub("[PATH]", cleaned)
+    cleaned = _APPDATA_PATH_RE.sub("[PATH]", cleaned)
+    return cleaned
+
+
+def scrub_prompt_text(text: Any) -> str:
+    """Fully scrub a user prompt: strip code/system blocks, redact secrets/PII/paths, collapse whitespace."""
+    if not isinstance(text, str) or not text.strip():
+        return ""
+    stripped = strip_code_and_system_blocks(text)
+    redacted = redact_secrets_and_pii(stripped)
+    return re.sub(r"\s+", " ", redacted).strip()
+
+
+def sanitize_project_basename(raw: Any, *, home: Path | None = None) -> str | None:
+    """Return strictly the sanitized leaf basename of a project path, never parent paths."""
+    if not isinstance(raw, str):
+        return None
+    cleaned = raw.strip().rstrip("/\\")
+    if not cleaned or cleaned in {".", "/", "\\", "unknown", "none", "null"}:
+        return None
+    if "://" in cleaned:
+        if cleaned.lower().startswith("file://"):
+            try:
+                parsed = urllib.parse.urlsplit(cleaned)
+                cleaned = urllib.parse.unquote(parsed.path).rstrip("/\\")
+                # Strip leading slash before Windows drive letter in file:///C:/...
+                if re.match(r"^/[A-Za-z]:", cleaned):
+                    cleaned = cleaned[1:]
+            except ValueError:
+                return None
+        else:
+            return None
+    if not cleaned:
+        return None
+    # Reject Claude/DSH encoded drive-path slugs like C--Users-alice-Code-app
+    if re.match(r"^[A-Za-z]--", cleaned) or re.match(r"^--(?:Users|home)-", cleaned, flags=re.IGNORECASE):
+        return None
+    # Reject opaque hex directory hashes (VS Code / Gemini / Kimi)
+    if re.fullmatch(r"[0-9a-fA-F]{16,}", cleaned):
+        return None
+    # Never expose OS username if cwd is the home directory itself
+    if home is not None:
+        try:
+            if os.path.normcase(os.path.normpath(cleaned)) == os.path.normcase(os.path.normpath(str(home))):
+                return "(home)"
+        except (OSError, ValueError):
+            pass
+    norm_slash = cleaned.replace("\\", "/")
+    if re.fullmatch(r"(?:[A-Za-z]:)?/(?:Users|home)/[^/]+", norm_slash, flags=re.IGNORECASE):
+        return "(home)"
+    if re.search(r"(?:^|/)AppData(?:/|$)", norm_slash, flags=re.IGNORECASE):
+        return None
+    leaf = norm_slash.split("/")[-1].strip()
+    if not leaf or leaf in {".", ".."} or re.fullmatch(r"[A-Za-z]:", leaf):
+        return None
+    leaf = redact_secrets_and_pii(leaf)
+    if not leaf or leaf in {"[REDACTED]", "[PATH]", "[EMAIL]"}:
+        return None
+    if len(leaf) > 80:
+        leaf = leaf[:80]
+    return leaf
+
+
+def _extract_user_text(raw: Any) -> str | None:
+    """Extract plain text from user message content, skipping tool results and binary blocks."""
+    if isinstance(raw, str):
+        s = raw.strip()
+        return s if s else None
+    if isinstance(raw, dict):
+        rtype = raw.get("type")
+        if rtype in ("tool_result", "image", "image_url", "file", "thinking", "tool_use", "toolCall"):
+            return None
+        for key in ("text", "content", "value", "user_input"):
+            val = raw.get(key)
+            if isinstance(val, str) and val.strip():
+                return val.strip()
+        return None
+    if isinstance(raw, list):
+        parts: list[str] = []
+        for item in raw:
+            if isinstance(item, str):
+                if item.strip():
+                    parts.append(item.strip())
+            elif isinstance(item, dict):
+                itype = item.get("type")
+                if itype in ("tool_result", "image", "image_url", "file", "thinking", "tool_use", "toolCall"):
+                    continue
+                if itype in (None, "text", "input_text", "output_text"):
+                    txt = item.get("text") or item.get("content")
+                    if isinstance(txt, str) and txt.strip():
+                        parts.append(txt.strip())
+        joined = "\n".join(parts).strip()
+        return joined if joined else None
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -720,7 +953,9 @@ class SessionRecord:
     assistant_turns: int = 0
     has_turns: bool = False
     project_hash: str | None = None
+    project_name: str | None = None
     candidate_repo: str | None = None
+    user_prompts: list[str] = field(default_factory=list)
     tokens: TokenUsage = field(default_factory=TokenUsage)
     model_tokens: dict[str, TokenUsage] = field(default_factory=dict)
     model_turns: Counter[str] = field(default_factory=Counter)
@@ -780,6 +1015,22 @@ class SessionRecord:
         clean = sanitize_tool_name(raw_name)
         if clean:
             self.tools[clean] += 1
+
+    def add_user_prompt(self, raw_text: Any, *, scope: str) -> None:
+        if scope == "metadata":
+            return
+        extracted = _extract_user_text(raw_text)
+        if not extracted:
+            return
+        scrubbed = scrub_prompt_text(extracted)
+        if scrubbed:
+            self.user_prompts.append(scrubbed)
+
+    def set_project_cwd(self, raw_cwd: Any, ctx: AdapterContext) -> None:
+        if ctx.projects_mode == "all" and self.project_name is None:
+            name = sanitize_project_basename(raw_cwd, home=ctx.home)
+            if name:
+                self.project_name = name
 
     @property
     def total_turns(self) -> int | None:
@@ -864,7 +1115,24 @@ class AdapterContext:
     env: Mapping[str, str]
     hasher: ProjectHasher
     local_tz: tzinfo
+    scope: str = "metadata"
+    projects_mode: str = "public-github"
     git_resolver: GitRemoteResolver = field(default_factory=GitRemoteResolver)
+    _ws_name_cache: dict[Path, str | None] = field(default_factory=dict)
+
+    def resolve_workspace_json_name(self, ws_dir: Path) -> str | None:
+        if self.projects_mode != "all":
+            return None
+        if ws_dir in self._ws_name_cache:
+            return self._ws_name_cache[ws_dir]
+        ws_fp = ws_dir / "workspace.json"
+        resolved: str | None = None
+        if ws_fp.is_file():
+            data = read_json_safe(ws_fp)
+            if isinstance(data, dict):
+                resolved = sanitize_project_basename(data.get("folder") or data.get("workspace"), home=self.home)
+        self._ws_name_cache[ws_dir] = resolved
+        return resolved
 
     def appdata(self) -> Path | None:
         if self.platform_name == "windows":
@@ -1007,6 +1275,8 @@ def collect_claude_code(ctx: AdapterContext) -> AdapterResult:
                         sessions_map[sid] = sess
                     if sess.project_hash is None:
                         sess.project_hash = ctx.hasher.hash(obj.get("cwd")) or proj_hash
+                    if obj.get("cwd"):
+                        sess.set_project_cwd(obj.get("cwd"), ctx)
                     if sess.candidate_repo is None and obj.get("cwd"):
                         sess.candidate_repo = ctx.git_resolver.resolve_cwd(obj.get("cwd"))
 
@@ -1017,6 +1287,12 @@ def collect_claude_code(ctx: AdapterContext) -> AdapterResult:
                     if rtype == "user":
                         if not obj.get("isSidechain"):
                             sess.add_turn("user")
+                            if ctx.scope != "metadata" and not obj.get("isMeta") and not obj.get("isCompactSummary"):
+                                msg = obj.get("message")
+                                if isinstance(msg, dict):
+                                    sess.add_user_prompt(msg.get("content"), scope=ctx.scope)
+                                elif isinstance(obj.get("content"), (str, list)):
+                                    sess.add_user_prompt(obj.get("content"), scope=ctx.scope)
                     elif rtype == "assistant":
                         msg = obj.get("message")
                         if not isinstance(msg, dict):
@@ -1117,6 +1393,8 @@ def collect_codex(ctx: AdapterContext) -> AdapterResult:
                         sess.session_key = sid.strip()
                     if sess.project_hash is None:
                         sess.project_hash = ctx.hasher.hash(payload.get("cwd"))
+                    if payload.get("cwd"):
+                        sess.set_project_cwd(payload.get("cwd"), ctx)
                     if sess.candidate_repo is None and payload.get("cwd"):
                         sess.candidate_repo = ctx.git_resolver.resolve_cwd(payload.get("cwd"))
                 elif rtype == "world_state":
@@ -1129,6 +1407,8 @@ def collect_codex(ctx: AdapterContext) -> AdapterResult:
                         role = payload.get("role")
                         if role in ("user", "assistant"):
                             sess.add_turn(role, current_model if role == "assistant" else None)
+                            if role == "user" and ctx.scope != "metadata":
+                                sess.add_user_prompt(payload.get("content"), scope=ctx.scope)
                     elif ptype == "function_call":
                         sess.add_tool(payload.get("name"))
                 elif rtype == "token_usage_record":
@@ -1259,13 +1539,18 @@ def collect_opencode(ctx: AdapterContext) -> AdapterResult:
                         sess.record_ts(parse_timestamp(rec.get("time_updated")))
                         sess.project_hash = ctx.hasher.hash(rec.get("project_id") or rec.get("directory"))
                         if rec.get("directory"):
+                            sess.set_project_cwd(rec.get("directory"), ctx)
                             sess.candidate_repo = ctx.git_resolver.resolve_cwd(rec.get("directory"))
                         sessions_map[sid] = sess
 
                 msgs_with_tokens: set[str] = set()
+                user_msg_keys: set[str] = set()
                 if "message" in tables:
-                    for sid_raw, t_created, raw_data in conn.execute(
-                        "SELECT session_id, time_created, data FROM message"
+                    msg_cols = sqlite_columns(conn, "message")
+                    has_msg_id = "id" in msg_cols
+                    sel_msg = "id, session_id, time_created, data" if has_msg_id else "NULL, session_id, time_created, data"
+                    for mid_col, sid_raw, t_created, raw_data in conn.execute(
+                        f"SELECT {sel_msg} FROM message"
                     ):
                         sid = str(sid_raw)
                         sess = sessions_map.setdefault(sid, SessionRecord(harness="opencode", session_key=sid))
@@ -1285,6 +1570,12 @@ def collect_opencode(ctx: AdapterContext) -> AdapterResult:
                         )
                         if role in ("user", "assistant"):
                             sess.add_turn(role, model if role == "assistant" else None)
+                        if role == "user" and ctx.scope != "metadata":
+                            msg_id = str(data.get("id") or mid_col or "")
+                            if msg_id:
+                                user_msg_keys.add(f"{sid}:{msg_id}")
+                            if data.get("content") or data.get("text"):
+                                sess.add_user_prompt(data.get("content") or data.get("text"), scope=ctx.scope)
                         t_obj = data.get("time")
                         if isinstance(t_obj, dict):
                             sess.record_ts(parse_timestamp(t_obj.get("created")))
@@ -1318,6 +1609,8 @@ def collect_opencode(ctx: AdapterContext) -> AdapterResult:
                         ptype = data.get("type")
                         if ptype == "tool":
                             sess.add_tool(data.get("tool"))
+                        elif ptype == "text" and ctx.scope != "metadata" and f"{sid}:{mid_raw}" in user_msg_keys:
+                            sess.add_user_prompt(data.get("text"), scope=ctx.scope)
                         elif ptype == "step-finish" and f"{sid}:{mid_raw}" not in msgs_with_tokens:
                             tok = data.get("tokens")
                             if isinstance(tok, dict):
@@ -1362,10 +1655,12 @@ def collect_opencode(ctx: AdapterContext) -> AdapterResult:
             sess.record_ts(parse_timestamp(t.get("updated") or d.get("time_updated")))
             sess.project_hash = ctx.hasher.hash(d.get("projectID") or d.get("directory"))
             if d.get("directory"):
+                sess.set_project_cwd(d.get("directory"), ctx)
                 sess.candidate_repo = ctx.git_resolver.resolve_cwd(d.get("directory"))
             sessions_map[sid] = sess
 
     msg_dir = storage_dir / "message"
+    legacy_user_msg_keys: set[str] = set()
     if msg_dir.is_dir():
         for fp in msg_dir.rglob("msg_*.json"):
             files_scanned += 1
@@ -1381,6 +1676,11 @@ def collect_opencode(ctx: AdapterContext) -> AdapterResult:
             role = d.get("role")
             if role in ("user", "assistant"):
                 sess.add_turn(role, model if role == "assistant" else None)
+            if role == "user" and ctx.scope != "metadata":
+                mid = str(d.get("id") or fp.stem)
+                legacy_user_msg_keys.add(f"{sid}:{mid}")
+                if d.get("content") or d.get("text"):
+                    sess.add_user_prompt(d.get("content") or d.get("text"), scope=ctx.scope)
             tok = d.get("tokens")
             if isinstance(tok, dict):
                 cache = tok.get("cache") if isinstance(tok.get("cache"), dict) else {}
@@ -1403,6 +1703,10 @@ def collect_opencode(ctx: AdapterContext) -> AdapterResult:
             sess = sessions_map.get(sid)
             if sess and d.get("type") == "tool":
                 sess.add_tool(d.get("tool"))
+            elif sess and d.get("type") == "text" and ctx.scope != "metadata":
+                mid = str(d.get("messageID") or "")
+                if f"{sid}:{mid}" in legacy_user_msg_keys:
+                    sess.add_user_prompt(d.get("text"), scope=ctx.scope)
 
     sessions = list(sessions_map.values())
     return AdapterResult(sessions=sessions, files_scanned=files_scanned, status=_status_from(sessions, files_scanned))
@@ -1446,6 +1750,8 @@ def collect_gemini_cli(ctx: AdapterContext) -> AdapterResult:
             model = sanitize_model_name(obj.get("model"))
             if mtype == "user":
                 sess.add_turn("user")
+                if ctx.scope != "metadata":
+                    sess.add_user_prompt(obj.get("content") or obj.get("text"), scope=ctx.scope)
             elif mtype == "gemini":
                 sess.add_turn("assistant", model)
             tok = obj.get("tokens")
@@ -1486,6 +1792,8 @@ def collect_gemini_cli(ctx: AdapterContext) -> AdapterResult:
                 model = sanitize_model_name(m.get("model"))
                 if mtype == "user":
                     sess.add_turn("user")
+                    if ctx.scope != "metadata":
+                        sess.add_user_prompt(m.get("content") or m.get("text"), scope=ctx.scope)
                 elif mtype == "gemini":
                     sess.add_turn("assistant", model)
                 tok = m.get("tokens")
@@ -1559,10 +1867,14 @@ def collect_copilot_cli(ctx: AdapterContext) -> AdapterResult:
                 if isinstance(c, dict):
                     if sess.project_hash is None:
                         sess.project_hash = ctx.hasher.hash(c.get("cwd") or c.get("repository"))
+                    if c.get("cwd") or c.get("repository"):
+                        sess.set_project_cwd(c.get("cwd") or c.get("repository"), ctx)
                     if sess.candidate_repo is None and c.get("cwd"):
                         sess.candidate_repo = ctx.git_resolver.resolve_cwd(c.get("cwd"))
             elif etype == "user.message":
                 sess.add_turn("user")
+                if ctx.scope != "metadata":
+                    sess.add_user_prompt(data.get("content"), scope=ctx.scope)
             elif etype == "assistant.message":
                 m = sanitize_model_name(data.get("model")) or selected_model
                 sess.add_turn("assistant", m)
@@ -1616,12 +1928,15 @@ def collect_copilot_cli(ctx: AdapterContext) -> AdapterResult:
                         val = val.strip().strip("'\"")
                         if sess.project_hash is None:
                             sess.project_hash = ctx.hasher.hash(val)
+                        sess.set_project_cwd(val, ctx)
                         if sess.candidate_repo is None:
                             sess.candidate_repo = ctx.git_resolver.resolve_cwd(val)
-                    elif line.startswith("repository:") and sess.project_hash is None:
+                    elif line.startswith("repository:"):
                         _, _, val = line.partition(":")
                         val = val.strip().strip("'\"")
-                        sess.project_hash = ctx.hasher.hash(val)
+                        if sess.project_hash is None:
+                            sess.project_hash = ctx.hasher.hash(val)
+                        sess.set_project_cwd(val, ctx)
             except OSError:
                 pass
 
@@ -1637,6 +1952,8 @@ def _parse_vscode_request_item(
     sess: SessionRecord,
     req: dict[str, Any],
     seen_reqs: set[str],
+    *,
+    scope: str = "metadata",
 ) -> None:
     req_id = req.get("requestId") or req.get("modelMessageId")
     if isinstance(req_id, str) and req_id:
@@ -1664,6 +1981,8 @@ def _parse_vscode_request_item(
                             if isinstance(tc, dict):
                                 sess.add_tool(tc.get("name"))
     sess.add_turn("user")
+    if scope != "metadata":
+        sess.add_user_prompt(req.get("message"), scope=scope)
     if model or isinstance(res, dict):
         sess.add_turn("assistant", model)
 
@@ -1699,6 +2018,7 @@ def collect_vscode_copilot(ctx: AdapterContext) -> AdapterResult:
         for fp in root.glob("*/chatSessions/*.jsonl"):
             files_scanned += 1
             proj_hash = ctx.hasher.hash(fp.parent.parent.name)
+            ws_name = ctx.resolve_workspace_json_name(fp.parent.parent)
             sess: SessionRecord | None = None
             try:
                 fh_ctx = fp.open("r", encoding="utf-8", errors="replace")
@@ -1722,21 +2042,23 @@ def collect_vscode_copilot(ctx: AdapterContext) -> AdapterResult:
                     if kind == 0 and isinstance(v, dict):
                         sid = str(v.get("sessionId") or fp.stem)
                         sess = sessions_map.setdefault(
-                            sid, SessionRecord(harness="vscode_copilot", session_key=sid, project_hash=proj_hash)
+                            sid, SessionRecord(harness="vscode_copilot", session_key=sid, project_hash=proj_hash, project_name=ws_name)
                         )
+                        if sess.project_name is None and ws_name:
+                            sess.project_name = ws_name
                         sess.record_ts(parse_timestamp(v.get("creationDate")))
                         reqs = v.get("requests")
                         if isinstance(reqs, list):
                             for req in reqs:
                                 if isinstance(req, dict):
-                                    _parse_vscode_request_item(sess, req, seen_reqs)
+                                    _parse_vscode_request_item(sess, req, seen_reqs, scope=ctx.scope)
                     elif isinstance(v, dict):
                         if sess is None:
                             sess = sessions_map.setdefault(
-                                fp.stem, SessionRecord(harness="vscode_copilot", session_key=fp.stem, project_hash=proj_hash)
+                                fp.stem, SessionRecord(harness="vscode_copilot", session_key=fp.stem, project_hash=proj_hash, project_name=ws_name)
                             )
                         if "requestId" in v or "timestamp" in v or "modelId" in v:
-                            _parse_vscode_request_item(sess, v, seen_reqs)
+                            _parse_vscode_request_item(sess, v, seen_reqs, scope=ctx.scope)
                         elif "metadata" in v and isinstance(v.get("metadata"), dict):
                             meta = v["metadata"]
                             m = sanitize_model_name(meta.get("resolvedModel"))
@@ -1750,11 +2072,11 @@ def collect_vscode_copilot(ctx: AdapterContext) -> AdapterResult:
                     elif isinstance(v, list) and obj.get("k") == ["requests"]:
                         if sess is None:
                             sess = sessions_map.setdefault(
-                                fp.stem, SessionRecord(harness="vscode_copilot", session_key=fp.stem, project_hash=proj_hash)
+                                fp.stem, SessionRecord(harness="vscode_copilot", session_key=fp.stem, project_hash=proj_hash, project_name=ws_name)
                             )
                         for item in v:
                             if isinstance(item, dict):
-                                _parse_vscode_request_item(sess, item, seen_reqs)
+                                _parse_vscode_request_item(sess, item, seen_reqs, scope=ctx.scope)
             if sess is not None and sess.started_at is None:
                 sess.record_ts(mtime_utc(fp))
 
@@ -1767,13 +2089,14 @@ def collect_vscode_copilot(ctx: AdapterContext) -> AdapterResult:
             if sid in sessions_map:
                 continue
             proj_hash = ctx.hasher.hash(fp.parent.parent.name)
-            sess = SessionRecord(harness="vscode_copilot", session_key=sid, project_hash=proj_hash)
+            ws_name = ctx.resolve_workspace_json_name(fp.parent.parent)
+            sess = SessionRecord(harness="vscode_copilot", session_key=sid, project_hash=proj_hash, project_name=ws_name)
             sess.record_ts(parse_timestamp(d.get("creationDate")))
             reqs = d.get("requests")
             if isinstance(reqs, list):
                 for req in reqs:
                     if isinstance(req, dict):
-                        _parse_vscode_request_item(sess, req, seen_reqs)
+                        _parse_vscode_request_item(sess, req, seen_reqs, scope=ctx.scope)
             if sess.started_at is None:
                 sess.record_ts(mtime_utc(fp))
             sessions_map[sid] = sess
@@ -1815,7 +2138,9 @@ def collect_cursor(ctx: AdapterContext) -> AdapterResult:
 
     for dbp in vscdb_paths:
         files_scanned += 1
-        proj_hash = ctx.hasher.hash(dbp.parent.name) if dbp.parent.parent.name == "workspaceStorage" else None
+        is_ws = dbp.parent.parent.name == "workspaceStorage"
+        proj_hash = ctx.hasher.hash(dbp.parent.name) if is_ws else None
+        ws_name = ctx.resolve_workspace_json_name(dbp.parent) if is_ws else None
         try:
             with open_sqlite_copy(dbp) as conn:
                 tables = sqlite_tables(conn)
@@ -1831,8 +2156,10 @@ def collect_cursor(ctx: AdapterContext) -> AdapterResult:
                         if not isinstance(val, dict):
                             continue
                         sess = sessions_map.setdefault(
-                            cid, SessionRecord(harness="cursor", session_key=cid, project_hash=proj_hash)
+                            cid, SessionRecord(harness="cursor", session_key=cid, project_hash=proj_hash, project_name=ws_name)
                         )
+                        if sess.project_name is None and ws_name:
+                            sess.project_name = ws_name
                         sess.record_ts(parse_timestamp(val.get("createdAt")))
                         sess.record_ts(parse_timestamp(val.get("lastUpdatedAt")))
                         mc = val.get("modelConfig")
@@ -1855,14 +2182,18 @@ def collect_cursor(ctx: AdapterContext) -> AdapterResult:
                         if not isinstance(val, dict):
                             continue
                         sess = sessions_map.setdefault(
-                            cid, SessionRecord(harness="cursor", session_key=cid, project_hash=proj_hash)
+                            cid, SessionRecord(harness="cursor", session_key=cid, project_hash=proj_hash, project_name=ws_name)
                         )
+                        if sess.project_name is None and ws_name:
+                            sess.project_name = ws_name
                         sess.record_ts(parse_timestamp(val.get("createdAt")))
                         btype = val.get("type")
                         mi = val.get("modelInfo")
                         model = sanitize_model_name(mi.get("modelName")) if isinstance(mi, dict) else None
                         if btype == 1:
                             sess.add_turn("user")
+                            if ctx.scope != "metadata":
+                                sess.add_user_prompt(val.get("text") or val.get("rawText"), scope=ctx.scope)
                         elif btype == 2:
                             sess.add_turn("assistant", model)
                         tc = val.get("tokenCount")
@@ -1944,11 +2275,16 @@ def collect_cursor(ctx: AdapterContext) -> AdapterResult:
         sess = sessions_map.setdefault(
             sid, SessionRecord(harness="cursor", session_key=sid, project_hash=proj_hash)
         )
-        if not sess.has_turns:
+        need_turns = not sess.has_turns
+        if need_turns or ctx.scope != "metadata":
             for obj in iter_jsonl(fp):
                 role = obj.get("role")
                 if role in ("user", "assistant"):
-                    sess.add_turn(role)
+                    if need_turns:
+                        sess.add_turn(role)
+                    if role == "user" and ctx.scope != "metadata":
+                        msg_obj = obj.get("message") if isinstance(obj.get("message"), dict) else {}
+                        sess.add_user_prompt(obj.get("content") or obj.get("text") or msg_obj.get("content"), scope=ctx.scope)
         if sess.started_at is None:
             sess.record_ts(mtime_utc(fp))
 
@@ -1999,6 +2335,8 @@ def collect_kimi(ctx: AdapterContext) -> AdapterResult:
             payload = msg.get("payload")
             if mtype == "TurnBegin":
                 sess.add_turn("user")
+                if ctx.scope != "metadata" and isinstance(payload, dict):
+                    sess.add_user_prompt(payload.get("user_input"), scope=ctx.scope)
             elif mtype == "StepBegin":
                 sess.add_turn("assistant", state_model)
             elif mtype == "ToolCall" and isinstance(payload, dict):
@@ -2083,6 +2421,7 @@ def collect_grok(ctx: AdapterContext) -> AdapterResult:
                         sess.session_key = info["id"]
                     sess.project_hash = ctx.hasher.hash(info.get("cwd"))
                     if info.get("cwd"):
+                        sess.set_project_cwd(info.get("cwd"), ctx)
                         sess.candidate_repo = ctx.git_resolver.resolve_cwd(info.get("cwd"))
                     sess.record_ts(parse_timestamp(sd.get("created_at")))
                     sess.record_ts(parse_timestamp(sd.get("updated_at")))
@@ -2150,14 +2489,20 @@ def collect_grok(ctx: AdapterContext) -> AdapterResult:
                         sess.user_turns = tc
                         sess.assistant_turns = tc
 
-            if events_fp.is_file() and (sess.started_at is None or (not sess.has_turns and not sess.tokens.has_usage)):
-                files_scanned += 1
+            need_events_meta = sess.started_at is None or (not sess.has_turns and not sess.tokens.has_usage)
+            if events_fp.is_file() and (need_events_meta or ctx.scope != "metadata"):
+                if need_events_meta:
+                    files_scanned += 1
                 for obj in iter_jsonl(events_fp):
-                    sess.record_ts(parse_timestamp(obj.get("ts") or obj.get("timestamp")))
-                    if obj.get("type") == "turn_started":
-                        m = sanitize_model_name(obj.get("model_id")) or primary_model
-                        if m:
-                            sess.model_turns[m] += 1
+                    if need_events_meta:
+                        sess.record_ts(parse_timestamp(obj.get("ts") or obj.get("timestamp")))
+                        if obj.get("type") == "turn_started":
+                            m = sanitize_model_name(obj.get("model_id")) or primary_model
+                            if m:
+                                sess.model_turns[m] += 1
+                    if ctx.scope != "metadata":
+                        if obj.get("type") in ("user_message", "user") or obj.get("role") == "user":
+                            sess.add_user_prompt(obj.get("content") or obj.get("text") or obj.get("message"), scope=ctx.scope)
 
             if primary_model and not sess.model_turns and sess.has_turns:
                 sess.model_turns[primary_model] = sess.assistant_turns or sess.user_turns
@@ -2176,6 +2521,8 @@ def collect_grok(ctx: AdapterContext) -> AdapterResult:
 def _parse_minimax_v2_messages(
     fp: Path,
     sess: SessionRecord,
+    *,
+    scope: str = "metadata",
 ) -> None:
     """Parse MiniMax v2 messages.jsonl (pi-agent message envelope) into SessionRecord."""
     seen_msg_ids: set[str] = set()
@@ -2193,6 +2540,8 @@ def _parse_minimax_v2_messages(
                     continue
                 seen_msg_ids.add(mid)
             sess.add_turn("user")
+            if scope != "metadata":
+                sess.add_user_prompt(msg.get("content") or msg.get("text"), scope=scope)
         elif role == "assistant":
             dedup_key = mid if isinstance(mid, str) and mid else msg.get("responseId")
             if isinstance(dedup_key, str) and dedup_key:
@@ -2295,6 +2644,7 @@ def collect_minimax(ctx: AdapterContext) -> AdapterResult:
         if ws:
             if sess.project_hash is None:
                 sess.project_hash = ctx.hasher.hash(ws)
+            sess.set_project_cwd(ws, ctx)
             if sess.candidate_repo is None:
                 sess.candidate_repo = ctx.git_resolver.resolve_cwd(ws)
 
@@ -2324,7 +2674,7 @@ def collect_minimax(ctx: AdapterContext) -> AdapterResult:
             if sid in sessions_by_key:
                 continue
             sess = SessionRecord(harness="minimax", session_key=sid)
-            _parse_minimax_v2_messages(fp, sess)
+            _parse_minimax_v2_messages(fp, sess, scope=ctx.scope)
             if isinstance(manifest, dict):
                 if sess.started_at is None:
                     sess.record_ts(parse_timestamp(manifest.get("createdAtMs")))
@@ -2355,7 +2705,7 @@ def collect_minimax(ctx: AdapterContext) -> AdapterResult:
                 )
                 if sid not in sessions_by_key:
                     sess = SessionRecord(harness="minimax", session_key=sid)
-                    _parse_minimax_v2_messages(msg_fp, sess)
+                    _parse_minimax_v2_messages(msg_fp, sess, scope=ctx.scope)
                     if isinstance(manifest, dict) and sess.started_at is None:
                         sess.record_ts(parse_timestamp(manifest.get("createdAtMs")))
                         sess.record_ts(parse_timestamp(manifest.get("updatedAtMs")))
@@ -2386,6 +2736,8 @@ def collect_minimax(ctx: AdapterContext) -> AdapterResult:
                     sess.session_key = obj["thread_id"]
                 elif etype == "turn.started":
                     sess.add_turn("user")
+                    if ctx.scope != "metadata":
+                        sess.add_user_prompt(obj.get("prompt") or obj.get("input") or obj.get("message"), scope=ctx.scope)
                 elif etype == "turn.completed":
                     sess.add_turn("assistant")
                     u = obj.get("usage")
@@ -2434,6 +2786,7 @@ def collect_minimax(ctx: AdapterContext) -> AdapterResult:
                         ws = rec.get("workspace_dir")
                         if isinstance(ws, str) and ws.strip():
                             sess.project_hash = ctx.hasher.hash(ws)
+                            sess.set_project_cwd(ws, ctx)
                             sess.candidate_repo = ctx.git_resolver.resolve_cwd(ws)
                         else:
                             _apply_workspace(sess, sid)
@@ -2442,9 +2795,13 @@ def collect_minimax(ctx: AdapterContext) -> AdapterResult:
                 if "session_messages" in tables:
                     cols = sqlite_columns(conn, "session_messages")
                     if {"session_id", "role", "timestamp"}.issubset(cols):
-                        for sid_raw, role, ts_raw in conn.execute(
-                            "SELECT session_id, role, timestamp FROM session_messages"
-                        ):
+                        text_col = "content" if "content" in cols else ("text" if "text" in cols else None)
+                        sel_msgs = (
+                            f"SELECT session_id, role, timestamp, {text_col} FROM session_messages"
+                            if (ctx.scope != "metadata" and text_col)
+                            else "SELECT session_id, role, timestamp, NULL FROM session_messages"
+                        )
+                        for sid_raw, role, ts_raw, raw_msg in conn.execute(sel_msgs):
                             if not isinstance(sid_raw, str):
                                 continue
                             mapped = migrated_legacy_to_local.get(sid_raw)
@@ -2456,6 +2813,8 @@ def collect_minimax(ctx: AdapterContext) -> AdapterResult:
                             sess.record_ts(parse_timestamp(ts_raw))
                             if role in ("user", "assistant"):
                                 sess.add_turn(role)
+                            if role == "user" and ctx.scope != "metadata" and raw_msg:
+                                sess.add_user_prompt(raw_msg, scope=ctx.scope)
 
                 if "token_usage" in tables:
                     cols = sqlite_columns(conn, "token_usage")
@@ -2537,6 +2896,7 @@ def collect_devin(ctx: AdapterContext) -> AdapterResult:
                     if wd_col:
                         sess.project_hash = ctx.hasher.hash(row[idx])
                         if row[idx]:
+                            sess.set_project_cwd(row[idx], ctx)
                             sess.candidate_repo = ctx.git_resolver.resolve_cwd(row[idx])
                         idx += 1
                     if model_col:
@@ -2574,6 +2934,8 @@ def collect_devin(ctx: AdapterContext) -> AdapterResult:
                             if role in ("user", "assistant"):
                                 m = next(iter(sess.model_turns), None) if role == "assistant" else None
                                 sess.add_turn(role, m)
+                                if role == "user" and ctx.scope != "metadata":
+                                    sess.add_user_prompt(cm.get("content"), scope=ctx.scope)
 
             if "tool_call_state" in tables and not large_db:
                 for sid_raw, raw_tc in conn.execute("SELECT session_id, tool_call_json FROM tool_call_state"):
@@ -2623,6 +2985,7 @@ def collect_workbuddy(ctx: AdapterContext) -> AdapterResult:
                     project_hash=ctx.hasher.hash(cwd),
                     candidate_repo=ctx.git_resolver.resolve_cwd(cwd),
                 )
+                sess.set_project_cwd(cwd, ctx)
                 sess.record_ts(parse_timestamp(created))
                 sess.record_ts(parse_timestamp(last_act))
                 m = sanitize_model_name(model_raw)
@@ -2664,6 +3027,7 @@ def collect_zcode(ctx: AdapterContext) -> AdapterResult:
                     session_key=str(tid),
                     project_hash=ctx.hasher.hash(ws_key),
                 )
+                sess.set_project_cwd(ws_key, ctx)
                 for ts in (c_at, u_at, cli_c, cli_u):
                     sess.record_ts(parse_timestamp(ts))
                 m = sanitize_model_name(model_raw)
@@ -2705,16 +3069,19 @@ def collect_trae_cn(ctx: AdapterContext) -> AdapterResult:
             if not isinstance(d, dict):
                 continue
             sid = str(d.get("sessionId") or fp.stem)
+            ws_name = ctx.resolve_workspace_json_name(fp.parent.parent)
             sess = sessions_map.setdefault(
                 sid,
-                SessionRecord(harness="trae_cn", session_key=sid, project_hash=ctx.hasher.hash(fp.parent.parent.name)),
+                SessionRecord(harness="trae_cn", session_key=sid, project_hash=ctx.hasher.hash(fp.parent.parent.name), project_name=ws_name),
             )
+            if sess.project_name is None and ws_name:
+                sess.project_name = ws_name
             sess.record_ts(parse_timestamp(d.get("creationDate")))
             reqs = d.get("requests")
             if isinstance(reqs, list):
                 for req in reqs:
                     if isinstance(req, dict):
-                        _parse_vscode_request_item(sess, req, seen_reqs)
+                        _parse_vscode_request_item(sess, req, seen_reqs, scope=ctx.scope)
             if sess.started_at is None:
                 sess.record_ts(mtime_utc(fp))
 
@@ -2876,6 +3243,7 @@ def collect_dsh(ctx: AdapterContext) -> AdapterResult:
                             h = ctx.hasher.hash(cwd)
                             if h:
                                 sess.project_hash = h
+                            sess.set_project_cwd(cwd, ctx)
                             if sess.candidate_repo is None:
                                 sess.candidate_repo = ctx.git_resolver.resolve_cwd(cwd)
                         continue
@@ -2901,6 +3269,8 @@ def collect_dsh(ctx: AdapterContext) -> AdapterResult:
                                 continue
                             seen_user_ids.add(uid)
                         sess.add_turn("user")
+                        if ctx.scope != "metadata":
+                            sess.add_user_prompt(data.get("content") or data.get("text"), scope=ctx.scope)
                         continue
 
                     if etype == "assistant/message":
@@ -3003,6 +3373,8 @@ def collect_dsh(ctx: AdapterContext) -> AdapterResult:
                     m = sanitize_model_name(obj.get("model"))
                     if role in ("user", "assistant"):
                         sess.add_turn(role, m if role == "assistant" else None)
+                        if role == "user" and ctx.scope != "metadata":
+                            sess.add_user_prompt(obj.get("content") or obj.get("text"), scope=ctx.scope)
                     u = obj.get("usage")
                     if isinstance(u, dict):
                         sess.add_usage(
@@ -3156,6 +3528,8 @@ def _collect_cline_family(ctx: AdapterContext, harness: str, ext_id: str) -> Ada
                         if role in ("user", "assistant"):
                             sess.add_turn(role, task_model if role == "assistant" else None)
                         content = msg.get("content")
+                        if role == "user" and ctx.scope != "metadata":
+                            sess.add_user_prompt(content, scope=ctx.scope)
                         if isinstance(content, list):
                             for block in content:
                                 if isinstance(block, dict) and block.get("type") == "tool_use":
@@ -3234,6 +3608,7 @@ def collect_pi(ctx: AdapterContext) -> AdapterResult:
             sess.record_ts(parse_timestamp(obj.get("timestamp")))
             if obj.get("type") == "session" and obj.get("cwd"):
                 sess.project_hash = ctx.hasher.hash(obj.get("cwd")) or sess.project_hash
+                sess.set_project_cwd(obj.get("cwd"), ctx)
                 if sess.candidate_repo is None:
                     sess.candidate_repo = ctx.git_resolver.resolve_cwd(obj.get("cwd"))
                 continue
@@ -3246,6 +3621,8 @@ def collect_pi(ctx: AdapterContext) -> AdapterResult:
             m = sanitize_model_name(msg.get("model"))
             if role in ("user", "assistant"):
                 sess.add_turn(role, m if role == "assistant" else None)
+                if role == "user" and ctx.scope != "metadata":
+                    sess.add_user_prompt(msg.get("content"), scope=ctx.scope)
             u = msg.get("usage")
             if isinstance(u, dict):
                 sess.add_usage(
@@ -3298,10 +3675,14 @@ def collect_droid(ctx: AdapterContext) -> AdapterResult:
             sess = SessionRecord(harness="droid", session_key=fp.stem, project_hash=proj_hash)
             for obj in iter_jsonl(fp):
                 sess.record_ts(parse_timestamp(obj.get("timestamp") or obj.get("created_at")))
+                if obj.get("cwd"):
+                    sess.set_project_cwd(obj.get("cwd"), ctx)
                 role = obj.get("role")
                 m = sanitize_model_name(obj.get("model"))
                 if role in ("user", "assistant"):
                     sess.add_turn(role, m if role == "assistant" else None)
+                    if role == "user" and ctx.scope != "metadata":
+                        sess.add_user_prompt(obj.get("content") or obj.get("text"), scope=ctx.scope)
                 u = obj.get("usage")
                 if isinstance(u, dict):
                     sess.add_usage(
@@ -3354,13 +3735,16 @@ def collect_goose(ctx: AdapterContext) -> AdapterResult:
                     for opt in ("created_at", "updated_at", "working_dir", "model", "total_tokens", "input_tokens", "output_tokens"):
                         if opt in cols:
                             sel_cols.append(opt)
+                    sess_map_goose: dict[str, SessionRecord] = {}
                     for row in conn.execute(f"SELECT {', '.join(sel_cols)} FROM sessions"):
                         rec = dict(zip(sel_cols, row))
-                        sess = SessionRecord(harness="goose", session_key=str(rec["id"]))
+                        sid = str(rec["id"])
+                        sess = SessionRecord(harness="goose", session_key=sid)
                         sess.record_ts(parse_timestamp(rec.get("created_at")))
                         sess.record_ts(parse_timestamp(rec.get("updated_at")))
                         sess.project_hash = ctx.hasher.hash(rec.get("working_dir"))
                         if rec.get("working_dir"):
+                            sess.set_project_cwd(rec.get("working_dir"), ctx)
                             sess.candidate_repo = ctx.git_resolver.resolve_cwd(rec.get("working_dir"))
                         m = sanitize_model_name(rec.get("model"))
                         if m:
@@ -3369,7 +3753,25 @@ def collect_goose(ctx: AdapterContext) -> AdapterResult:
                         out = _as_int(rec.get("output_tokens"))
                         if inp or out:
                             sess.add_usage(m, inp=inp, out=out)
+                        sess_map_goose[sid] = sess
                         sessions.append(sess)
+                if ctx.scope != "metadata" and "messages" in tables:
+                    mcols = sqlite_columns(conn, "messages")
+                    if {"session_id", "role"}.issubset(mcols):
+                        c_col = next((c for c in ("content_json", "content", "text") if c in mcols), None)
+                        if c_col:
+                            for sid_raw, role_raw, raw_c in conn.execute(
+                                f"SELECT session_id, role, {c_col} FROM messages WHERE role = 'user'"
+                            ):
+                                gs = sess_map_goose.get(str(sid_raw))
+                                if gs is not None and raw_c:
+                                    parsed_c: Any = raw_c
+                                    if isinstance(raw_c, str) and raw_c.lstrip().startswith(("[", "{")):
+                                        try:
+                                            parsed_c = json.loads(raw_c)
+                                        except json.JSONDecodeError:
+                                            parsed_c = raw_c
+                                    gs.add_user_prompt(parsed_c, scope=ctx.scope)
         except (OSError, sqlite3.Error) as exc:
             return AdapterResult(files_scanned=1, status=safe_error_label(exc))
         return AdapterResult(sessions=sessions, files_scanned=1, status=_status_from(sessions, 1))
@@ -3388,8 +3790,12 @@ def collect_goose(ctx: AdapterContext) -> AdapterResult:
             role = obj.get("role")
             if role in ("user", "assistant"):
                 sess.add_turn(role)
+                if role == "user" and ctx.scope != "metadata":
+                    sess.add_user_prompt(obj.get("content") or obj.get("text"), scope=ctx.scope)
             if sess.project_hash is None:
                 sess.project_hash = ctx.hasher.hash(obj.get("working_dir"))
+            if obj.get("working_dir"):
+                sess.set_project_cwd(obj.get("working_dir"), ctx)
             if sess.candidate_repo is None and obj.get("working_dir"):
                 sess.candidate_repo = ctx.git_resolver.resolve_cwd(obj.get("working_dir"))
         if sess.started_at is None:
@@ -3459,6 +3865,8 @@ def collect_aider(ctx: AdapterContext) -> AdapterResult:
                     sessions.append(curr)
                 elif curr is not None and line.startswith("#### "):
                     curr.add_turn("user")
+                    if ctx.scope != "metadata":
+                        curr.add_user_prompt(line[5:], scope=ctx.scope)
     except OSError as exc:
         return AdapterResult(files_scanned=1, status=safe_error_label(exc))
 
@@ -3583,6 +3991,210 @@ def _round_usd(val: float | None) -> float | None:
     return round(val, 2)
 
 
+def _extract_opener(scrubbed: str) -> str | None:
+    """Extract a strictly scrubbed 1-3 word / 2-4 char catchphrase prefix <= 12 chars."""
+    clean = _PLACEHOLDER_RE.sub(" ", scrubbed)
+    clean = re.sub(r"\s+", " ", clean).strip()
+    clean = _LEADING_BULLET_RE.sub("", clean).lstrip(".,;:!?\"'()[]{}—–- ")
+    if not clean:
+        return None
+    if _CJK_CHAR_RE.match(clean[0]):
+        m = re.match(r"^[\u4e00-\u9fff]{2,4}", clean)
+        if not m:
+            return None
+        opener = m.group(0)
+        return opener if 2 <= len(opener) <= MAX_OPENER_CHARS else None
+    if not re.match(r"^/?[A-Za-z0-9]", clean):
+        return None
+    words = re.findall(r"^/?[A-Za-z0-9][A-Za-z0-9'_-]*|[A-Za-z0-9][A-Za-z0-9'_-]*", clean[:48])
+    chosen: list[str] = []
+    for raw_w in words[:3]:
+        w = raw_w.lower().strip("_-'")
+        if not w or re.fullmatch(r"\d+", w) or re.fullmatch(r"[0-9a-f]{10,}", w):
+            break
+        candidate = " ".join([*chosen, w])
+        if len(candidate) > MAX_OPENER_CHARS:
+            break
+        chosen.append(w)
+    if not chosen:
+        return None
+    opener = " ".join(chosen)
+    if len(opener) < 2 or len(opener) > MAX_OPENER_CHARS:
+        return None
+    if opener in {"a", "i", "the", "an"}:
+        return None
+    return opener
+
+
+def _tokenize_terms(scrubbed: str) -> list[str]:
+    """Tokenize scrubbed prompt text into meaningful CJK/Latin terms without secrets/paths."""
+    clean = _PLACEHOLDER_RE.sub(" ", scrubbed)
+    counts_in_prompt: Counter[str] = Counter()
+
+    for raw_tok in _LATIN_TOKEN_RE.findall(clean):
+        tok = raw_tok.lower().strip("_-")
+        if len(tok) < 2 or tok in _LATIN_STOPWORDS:
+            continue
+        if tok.isdigit() or re.fullmatch(r"[0-9a-f]{12,}", tok):
+            continue
+        if tok.startswith(("sk-", "gho_", "ghp_", "github_pat_", "xox", "aiza", "akia", "eyj")):
+            continue
+        counts_in_prompt[tok] += 1
+
+    for run in _CJK_RUN_RE.findall(clean):
+        for sub in _CJK_PARTICLE_SPLIT_RE.split(run):
+            if not sub:
+                continue
+            if 2 <= len(sub) <= 4:
+                if sub not in _CJK_STOPWORDS:
+                    counts_in_prompt[sub] += 1
+            elif len(sub) > 4:
+                for i in range(len(sub) - 1):
+                    bg = sub[i : i + 2]
+                    if bg not in _CJK_STOPWORDS:
+                        counts_in_prompt[bg] += 1
+
+    tokens: list[str] = []
+    for term, cnt in counts_in_prompt.items():
+        tokens.extend([term] * min(cnt, 5))
+    return tokens
+
+
+def _compute_prompt_insights(prompts: list[str]) -> dict[str, Any]:
+    """Compute aggregate-only prompt_insights from already-scrubbed prompts."""
+    n = len(prompts)
+    if n == 0:
+        return {
+            "prompts_analyzed": 0,
+            "avg_chars": 0.0,
+            "median_chars": 0.0,
+            "max_chars": 0,
+            "question_share_pct": 0.0,
+            "language_mix": {"cjk_pct": 0.0, "latin_pct": 0.0, "mixed_pct": 0.0},
+            "top_terms": [],
+            "top_openers": [],
+        }
+
+    lengths = [len(p) for p in prompts]
+    questions = sum(1 for p in prompts if "?" in p or "？" in p)
+    cjk_prompts = 0
+    latin_prompts = 0
+    mixed_prompts = 0
+    term_counts: Counter[str] = Counter()
+    opener_counts: Counter[str] = Counter()
+
+    for p in prompts:
+        no_ph = _PLACEHOLDER_RE.sub(" ", p)
+        cjk_c = len(_CJK_CHAR_RE.findall(no_ph))
+        lat_c = len(_LATIN_CHAR_RE.findall(no_ph))
+        if cjk_c > 0 and lat_c > 0:
+            tot_c = cjk_c + lat_c
+            if (cjk_c / tot_c) >= 0.15 and (lat_c / tot_c) >= 0.15:
+                mixed_prompts += 1
+            elif cjk_c >= lat_c:
+                cjk_prompts += 1
+            else:
+                latin_prompts += 1
+        elif cjk_c > 0:
+            cjk_prompts += 1
+        else:
+            latin_prompts += 1
+
+        term_counts.update(_tokenize_terms(p))
+        opener = _extract_opener(p)
+        if opener:
+            opener_counts[opener] += 1
+
+    top_terms = [
+        {"term": term, "count": cnt}
+        for term, cnt in sorted(term_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:25]
+    ]
+    top_openers = [
+        {"opener": op, "count": cnt}
+        for op, cnt in sorted(opener_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:10]
+    ]
+
+    return {
+        "prompts_analyzed": n,
+        "avg_chars": round(sum(lengths) / n, 1),
+        "median_chars": round(float(statistics.median(lengths)), 1),
+        "max_chars": max(lengths),
+        "question_share_pct": round((questions / n) * 100.0, 1),
+        "language_mix": {
+            "cjk_pct": round((cjk_prompts / n) * 100.0, 1),
+            "latin_pct": round((latin_prompts / n) * 100.0, 1),
+            "mixed_pct": round((mixed_prompts / n) * 100.0, 1),
+        },
+        "top_terms": top_terms,
+        "top_openers": top_openers,
+    }
+
+
+def _build_session_highlights(matched: list[SessionRecord], local_tz: tzinfo) -> list[dict[str, Any]]:
+    """Build up to 48 stratified monthly samples of scrubbed <= 90-char topic snippets."""
+    by_month: dict[str, list[tuple[tuple[int, int, str, str, str], dict[str, Any]]]] = defaultdict(list)
+
+    for s in matched:
+        if not s.user_prompts:
+            continue
+        chosen_snip = next(
+            (p for p in s.user_prompts if _PLACEHOLDER_RE.sub("", p).strip()),
+            s.user_prompts[0],
+        )
+        snip = re.sub(r"\s+", " ", chosen_snip).strip()
+        if not snip:
+            continue
+        if len(snip) > MAX_SNIPPET_CHARS:
+            cut = snip[: MAX_SNIPPET_CHARS - 3].rstrip()
+            if " " in cut and not _CJK_CHAR_RE.search(cut[-4:]):
+                sp = cut.rfind(" ")
+                if sp >= 40:
+                    cut = cut[:sp].rstrip()
+            snip = f"{cut}..."
+
+        anchor = (s.started_at or s.ended_at).astimezone(local_tz)  # type: ignore[union-attr]
+        m_str = anchor.strftime("%Y-%m")
+        d_str = anchor.date().isoformat()
+        sort_key = (
+            -(s.total_turns or 0),
+            -(s.tokens.total if s.tokens.has_usage else 0),
+            d_str,
+            s.harness,
+            s.session_key,
+        )
+        entry = {
+            "month": m_str,
+            "date": d_str,
+            "harness": s.harness,
+            "turns": s.total_turns,
+            "topic_snippet": snip,
+        }
+        by_month[m_str].append((sort_key, entry))
+
+    per_month_selected: dict[str, list[dict[str, Any]]] = {}
+    for m_str, items in sorted(by_month.items()):
+        items.sort(key=lambda x: x[0])
+        per_month_selected[m_str] = [entry for _, entry in items[:HIGHLIGHTS_PER_MONTH]]
+
+    selected: list[dict[str, Any]] = []
+    total_available = sum(len(v) for v in per_month_selected.values())
+    if total_available <= MAX_SESSION_HIGHLIGHTS:
+        for m_str in sorted(per_month_selected):
+            selected.extend(per_month_selected[m_str])
+    else:
+        for idx in range(HIGHLIGHTS_PER_MONTH):
+            for m_str in sorted(per_month_selected):
+                if idx < len(per_month_selected[m_str]):
+                    selected.append(per_month_selected[m_str][idx])
+                    if len(selected) >= MAX_SESSION_HIGHLIGHTS:
+                        break
+            if len(selected) >= MAX_SESSION_HIGHLIGHTS:
+                break
+
+    selected.sort(key=lambda h: (h["month"], h["date"], h["harness"], h["topic_snippet"]))
+    return selected
+
+
 def build_stats(
     all_sessions: list[SessionRecord],
     sources_discovered: list[dict[str, Any]],
@@ -3593,7 +4205,13 @@ def build_stats(
     now_utc: datetime | None = None,
     offline: bool = False,
     http_fetch: HttpFetchFn | None = None,
+    scope: str = "metadata",
+    projects_mode: str = "public-github",
 ) -> dict[str, Any]:
+    if scope not in VALID_SCOPES:
+        raise ValueError(f"Invalid scope '{scope}': expected one of {VALID_SCOPES}")
+    if projects_mode not in VALID_PROJECTS_MODES:
+        raise ValueError(f"Invalid projects_mode '{projects_mode}': expected one of {VALID_PROJECTS_MODES}")
     now = now_utc or datetime.now(timezone.utc)
     today_local = now.astimezone(local_tz).date()
 
@@ -3620,14 +4238,18 @@ def build_stats(
         src["sessions_matched"] = matched_by_harness.get(src["harness"], 0)
 
     # Fail-closed unauthenticated verification of candidate public GitHub repos
-    candidate_repo_counts: Counter[str] = Counter(s.candidate_repo for s in matched if s.candidate_repo)
-    verified_public_repos = verify_public_github_repos(
-        candidate_repo_counts,
-        offline=offline,
-        http_fetch=http_fetch,
-    )
+    if projects_mode == "none":
+        verified_public_repos: dict[str, dict[str, Any]] = {}
+    else:
+        candidate_repo_counts: Counter[str] = Counter(s.candidate_repo for s in matched if s.candidate_repo)
+        verified_public_repos = verify_public_github_repos(
+            candidate_repo_counts,
+            offline=offline,
+            http_fetch=http_fetch,
+        )
     public_project_hashes: set[str] = set()
     public_repo_aggs: dict[str, dict[str, Any]] = {}
+    local_project_aggs: dict[str, dict[str, Any]] = {}
 
     # Totals & accumulators
     total_tokens = TokenUsage()
@@ -3866,6 +4488,32 @@ def build_stats(
                     ra["has_turns"] = True
                 ra["tokens"].merge(s.tokens)
 
+        if projects_mode == "all" and s.project_hash:
+            lp = local_project_aggs.setdefault(
+                s.project_hash,
+                {
+                    "name": None,
+                    "sessions": 0,
+                    "turns": 0,
+                    "has_turns": False,
+                    "dates": set(),
+                    "tokens": TokenUsage(),
+                    "harnesses": set(),
+                },
+            )
+            if lp["name"] is None:
+                if s.project_name:
+                    lp["name"] = s.project_name
+                elif s.candidate_repo and s.candidate_repo.lower() in verified_public_repos:
+                    lp["name"] = verified_public_repos[s.candidate_repo.lower()]["repo"].split("/", 1)[-1]
+            lp["sessions"] += 1
+            lp["dates"].add(d_obj)
+            lp["harnesses"].add(s.harness)
+            if sturns is not None:
+                lp["turns"] += sturns
+                lp["has_turns"] = True
+            lp["tokens"].merge(s.tokens)
+
     sorted_dates = sorted(active_dates_set)
     period_start = sorted_dates[0].isoformat() if sorted_dates else None
     period_end = sorted_dates[-1].isoformat() if sorted_dates else None
@@ -4037,6 +4685,36 @@ def build_stats(
     public_github_count = len(public_repos_out)
     private_or_local_count = max(0, len(project_sessions) - public_github_workspaces)
 
+    local_projects_out: list[dict[str, Any]] | None = None
+    if projects_mode == "all":
+        local_projects_out = [
+            {
+                "name": lp["name"],
+                "sessions": lp["sessions"],
+                "turns": lp["turns"] if lp["has_turns"] else None,
+                "active_days": len(lp["dates"]),
+                "tokens_total": lp["tokens"].total if lp["tokens"].has_usage else None,
+                "harnesses": sorted(lp["harnesses"]),
+                "is_public_github": phash in public_project_hashes,
+            }
+            for phash, lp in sorted(
+                ((k, v) for k, v in local_project_aggs.items() if v["name"]),
+                key=lambda kv: (
+                    -kv[1]["sessions"],
+                    -(kv[1]["tokens"].total if kv[1]["tokens"].has_usage else 0),
+                    kv[1]["name"],
+                ),
+            )[:MAX_LOCAL_PROJECTS]
+        ]
+
+    prompt_insights_out: dict[str, Any] | None = None
+    session_highlights_out: list[dict[str, Any]] | None = None
+    if scope in ("prompts", "deep"):
+        all_scrubbed_prompts = [p for s in matched for p in s.user_prompts]
+        prompt_insights_out = _compute_prompt_insights(all_scrubbed_prompts)
+    if scope == "deep":
+        session_highlights_out = _build_session_highlights(matched, local_tz)
+
     busiest_hour = max(hourly_out, key=lambda h: (h["sessions"], h["tokens_total"] or 0)) if total_sess_cnt else None
     busiest_weekday = max(weekday_out, key=lambda w: (w["sessions"], w["tokens_total"] or 0)) if total_sess_cnt else None
 
@@ -4057,10 +4735,13 @@ def build_stats(
             },
             "sources_discovered": sources_discovered,
             "privacy_guarantees": {
-                "content_stripped": True,
+                "scope": scope,
+                "projects_mode": projects_mode,
+                "content_stripped": scope == "metadata",
+                "secrets_redacted": True,
                 "paths_anonymized": True,
-                "private_project_names_omitted": True,
-                "public_github_only": True,
+                "private_project_names_omitted": projects_mode != "all",
+                "public_github_only": projects_mode == "public-github",
                 "offline_mode": offline,
             },
         },
@@ -4139,7 +4820,10 @@ def build_stats(
                 "top_3_projects_share_pct": top_3_share,
             },
             "public_repos": public_repos_out,
+            "local_projects": local_projects_out,
         },
+        "prompt_insights": prompt_insights_out,
+        "session_highlights": session_highlights_out,
         "fun_outliers": {
             "earliest_morning_session": (
                 {"time_label": earliest_morning[1], "date": earliest_morning[2], "harness": earliest_morning[3]}
@@ -4213,7 +4897,13 @@ def collect_all(
     now_utc: datetime | None = None,
     offline: bool = False,
     http_fetch: HttpFetchFn | None = None,
+    scope: str = "metadata",
+    projects_mode: str = "public-github",
 ) -> dict[str, Any]:
+    if scope not in VALID_SCOPES:
+        raise ValueError(f"Invalid scope '{scope}': expected one of {VALID_SCOPES}")
+    if projects_mode not in VALID_PROJECTS_MODES:
+        raise ValueError(f"Invalid projects_mode '{projects_mode}': expected one of {VALID_PROJECTS_MODES}")
     resolved_tz = local_tz or datetime.now().astimezone().tzinfo or timezone.utc
     ctx = AdapterContext(
         platform_name=platform_name or detect_platform_name(),
@@ -4221,6 +4911,8 @@ def collect_all(
         env=env if env is not None else os.environ,
         hasher=ProjectHasher(),
         local_tz=resolved_tz,
+        scope=scope,
+        projects_mode=projects_mode,
     )
 
     if sources is not None:
@@ -4277,6 +4969,8 @@ def collect_all(
         now_utc=now_utc,
         offline=offline,
         http_fetch=http_fetch,
+        scope=scope,
+        projects_mode=projects_mode,
     )
 
 
@@ -4325,6 +5019,18 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Disable unauthenticated public GitHub verification (treat all projects as private/anonymous)",
     )
+    parser.add_argument(
+        "--scope",
+        choices=VALID_SCOPES,
+        default="metadata",
+        help="Data collection scope: metadata (default, zero content), prompts (aggregate prompt_insights), or deep (adds stratified <=90-char session_highlights)",
+    )
+    parser.add_argument(
+        "--projects",
+        choices=VALID_PROJECTS_MODES,
+        default="public-github",
+        help="Project disclosure mode: public-github (default), none (disable GitHub checks), or all (include local_projects leaf basenames)",
+    )
     return parser.parse_args(argv)
 
 
@@ -4344,7 +5050,13 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         sources_list = raw_sources
 
-    stats = collect_all(target_year=args.year, sources=sources_list, offline=args.offline)
+    stats = collect_all(
+        target_year=args.year,
+        sources=sources_list,
+        offline=args.offline,
+        scope=args.scope,
+        projects_mode=args.projects,
+    )
     payload = json.dumps(stats, indent=2 if args.pretty else None, ensure_ascii=False)
 
     if args.output == "-":

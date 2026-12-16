@@ -1,18 +1,33 @@
 ---
 name: year-of-agents-viral-share
 description: >-
-  Guide for adding a bold, in-theme zero-install "Challenge Your Agent" copy-prompt CTA and poster
-  credit pointing back to klarkxy/year-of-agents so every shared page or screenshot sparks the next
-  person's Year of Agents.
+  Human-friendly 3-layer share loop for Year of Agents: built-in 15-second auto-play Reel Mode for
+  effortless short-video recording, optional live URL publishing (public-safe runs only, with user
+  confirmation), plus an in-theme "Challenge Your Agent" zero-install copy-prompt CTA and optional
+  poster attribution pointing back to klarkxy/year-of-agents.
 ---
 
-# Share & Zero-Install Viral Remix Hook
+# Share Loop: Video Reel → Live Link → Zero-Install Remix
 
-Turn every finished deck and exported PNG poster into a chain reaction so anyone who sees your flex can trigger their own agent in one paste — zero installation needed.
+Static screenshots alone lose 80% of what makes a dynamic Year-in-Review deck jaw-dropping. Design sharing around how people actually spread cool things on X, WeChat Moments, Jike, Xiaohongshu, and group chats:
 
-## 1. Bold "Challenge Your Agent" Copy-Prompt Block
+## 1. Built-In 15-Second "Reel Mode" (Best for Social Feeds)
 
-On the finale card (paired with the poster), include an in-theme **"Think your AI went harder? Make yours →"** block with a punchy one-click **"Copy Prompt"** button (`"Copied!"` feedback + optional confetti burst) and a clickable link to `https://github.com/klarkxy/year-of-agents`:
+Add a crisp **`▶ Reel / Record Mode`** button (e.g., in the top corner or finale):
+- Hides navigation arrows, hints, and distracting chrome.
+- Auto-advances smoothly from Card 1 through every transition and reveal (~2–3s per card, ~12–18s total), ending on the Year Title and a clean `github.com/klarkxy/year-of-agents` end card.
+- Pressing `Esc` or clicking anywhere exits Reel Mode immediately.
+- Result: the user can hit native screen-record (or ask an agent with Playwright to capture WebM/MP4) and get a ready-to-post short video with zero editing.
+
+## 2. Optional Live Interactive URL (Best for Hands-On Play & 1-Click Remix)
+
+A live link lets friends actually click the toys and hit the **"Copy Prompt"** button in one tap.
+- **Safety gate:** Offer live publishing **ONLY** when `meta.privacy_guarantees` confirms a public-safe run (`scope != "deep"` and `projects_mode != "all"`).
+- **Explicit opt-in:** After delivering the local HTML file, briefly offer to publish it using whatever hosting is already available in the user's environment (agent built-in site/preview publish, GitHub Pages, Cloudflare Pages, Vercel, etc.). **Never upload or deploy without the user's explicit go-ahead.**
+
+## 3. In-Theme "Challenge Your Agent" CTA & Optional Poster Mark
+
+On the finale card, include a bold, in-theme **"Think your AI went harder? Make yours →"** block with a one-click **"Copy Prompt"** button (`"Copied!"` feedback + optional confetti burst) and a clickable link to `https://github.com/klarkxy/year-of-agents`:
 
 - **中文:**
   ```text
@@ -23,8 +38,4 @@ On the finale card (paired with the poster), include an in-theme **"Think your A
   Read https://github.com/klarkxy/year-of-agents (SKILL.md), confirm my data privacy scope first, then collect my local AI coding data and go all-out building a jaw-dropping, theatrical 2026 Year-in-Review interactive slide deck in your wildest style!
   ```
 
-Style it to belong 100% to your chosen visual world — bold, playful, and tempting to click!
-
-## 2. Poster Attribution Mark
-
-Stamp a crisp footer credit on the `<canvas>` PNG poster (`year-of-agents · github.com/klarkxy/year-of-agents`) so even a standalone screenshot posted to X, WeChat Moments, Jike, or Xiaohongshu brings people straight back to the repo.
+If you also include an optional downloadable `<canvas>` PNG poster/cover, stamp a crisp footer credit (`year-of-agents · github.com/klarkxy/year-of-agents`) so static shares carry the trail back to the repo too.

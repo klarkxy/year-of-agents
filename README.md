@@ -33,13 +33,13 @@ Every run ends on a trophy card that makes *you* look legendary. The collector p
   "peak_concurrent_agents": { "agents": 9, "date": "2026-11-06", "time_label": "23:17" },
   "shortest_sleep": { "quiet_from": "03:12", "resumed_at": "05:01", "minutes": 109.0 },
   "top_model_family": { "family": "claude-opus-4.6", "share_tokens_pct": 38.5 },
-  "year_signature": { "energy": 81, "archetype": { "en": "Agent Conductor", "zh": "Agent 指挥家" }, "axes": { "volume": 16.4, "...": "..." } },
+  "year_signature": { "energy": 81, "axes": { "volume": 16.4, "orchestration": 19.0, "...": "..." } },  // radar data, no tiers
   "creative_seed": { "motif": 23, "transition": 4, "hue": 212 },  // different visual world per person
   "caveats": ["estimated_api_usd only prices 61% of sessions ..."]
 }
 ```
 
-- **Your year signature, not a leaderboard** — a 5-axis radar (volume, intensity, consistency, orchestration, breadth) and an archetype taken from *your own* strongest axis, so a weekend tinkerer and a 20-agent power user both get a title worth bragging about. No tiers, no rankings.
+- **A title only your agent could write** — no preset archetypes or formulas: the agent reads your year and names it, so no two titles are alike. The 5-axis radar (volume, intensity, consistency, orchestration, breadth) is there as raw material, not a ranking.
 - **Different deck for everyone** — `creative_seed` rolls one of 36 visual worlds and 7 transitions, so a feed of shares doesn't look like copies.
 - **Honest numbers** — model names merged across routers, parallel time separated from wall-clock time, cost flagged as a lower bound, and `caveats` the agent must obey.
 

@@ -57,7 +57,7 @@ Flags: `--scope metadata|prompts|deep`, `--projects public-github|none|all`, `--
 
 **Read ONLY the stats JSON.** Never pull raw `.jsonl` / `.json` / `.db` session logs into context.
 
-**Read `headline` first** — it sits right after `meta` and holds the numbers you will actually put on stage: sessions, `tokens_total` and `tokens_fresh`, `agent_hours` vs `wall_clock_hours`, `peak_concurrent_agents`, `longest_streak_days`, `shortest_sleep`, `nights_active_at_4am`, `top_model_family`, `estimated_api_usd` (with coverage), a `year_signature` (5-axis radar + archetype from the user's own strongest axis), a `creative_seed`, and `caveats`. Dig into the rest of the file only for charts (`temporal.daily_heatmap`, `hourly_24h`, `monthly`, `models.family_breakdown`, `tools.top_tools`).
+**Read `headline` first** — it sits right after `meta` and holds the numbers you will actually put on stage: sessions, `tokens_total` and `tokens_fresh`, `agent_hours` vs `wall_clock_hours`, `peak_concurrent_agents`, `longest_streak_days`, `shortest_sleep`, `nights_active_at_4am`, `top_model_family`, `estimated_api_usd` (with coverage), a `year_signature` (5-axis radar values, no titles), a `creative_seed`, and `caveats`. Dig into the rest of the file only for charts (`temporal.daily_heatmap`, `hourly_24h`, `monthly`, `models.family_breakdown`, `tools.top_tools`).
 
 ### Truth rules (a wrong number kills the share)
 
@@ -91,7 +91,9 @@ Output: **one self-contained offline HTML file** (inline CSS/JS, no CDN, no netw
 
 1. Full-viewport slide deck (`100vw × 100dvh`), `←`/`→`/`Space`/click/swipe navigation, progress indicator.
 2. 6–9 cards. Card 1 is a cold open with **no numbers** — tease, don't spoil. Each card lands one punchline backed by a real number or pairing.
-3. A finale "trophy card": Year Title / archetype earned from ≥ 3 real axes (riff on `year_signature.archetype`), 3–4 killer stats, generator badge (if allowed), and a warm invite ("make your own").
+3. A finale "trophy card": the Year Title, 3–4 killer stats, generator badge (if allowed), and a warm invite ("make your own").
+
+**Year Title — entirely yours to invent.** No formula, no preset list, no required axes: read the data, find what makes this user's year theirs, and name it. The only limits are length — main title ≤ 12 Chinese characters or ≤ 6 English words (it must sit on one poster line), optional subtitle / English line ≤ 40 characters — plus the general hype-never-rank and share-safe rules above.
 4. One downloadable PNG poster (`<canvas>`, values read live from `#stats`).
 5. A share text copy button carrying the zero-install trigger prompt (see `viral-share`).
 

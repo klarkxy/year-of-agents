@@ -4233,13 +4233,6 @@ MAX_SLEEP_GAP_HOURS = 16
 SLEEP_CORE_START_HOUR = 2
 SLEEP_CORE_END_HOUR = 6
 SIGNATURE_AXIS_ORDER = ("orchestration", "consistency", "volume", "intensity", "breadth")
-SIGNATURE_ARCHETYPES: dict[str, dict[str, str]] = {
-    "volume": {"en": "Token Alchemist", "zh": "Token 炼金术士"},
-    "intensity": {"en": "Session Engine", "zh": "会话永动机"},
-    "consistency": {"en": "Unbroken Streaker", "zh": "日更不断的人"},
-    "orchestration": {"en": "Agent Conductor", "zh": "Agent 指挥家"},
-    "breadth": {"en": "Model Nomad", "zh": "模型游牧民"},
-}
 CREATIVE_MOTIF_COUNT = 36
 CREATIVE_TRANSITION_COUNT = 7
 
@@ -4439,10 +4432,9 @@ def _compute_year_signature(
     harness_count: int,
     model_family_count: int,
 ) -> dict[str, Any]:
-    """Personal 5-axis signature: radar values, a hype-only energy score, and a flattering archetype.
+    """Personal 5-axis signature: radar values and a decorative energy number. No tiers, no titles.
 
-    Deliberately has no tiers or rankings: the archetype comes from the user's OWN strongest axis,
-    so a light user and a heavy user both get a title worth celebrating.
+    The Year Title is deliberately NOT computed here — the agent invents it freely from the data.
     """
     volume = _clamp01((math.log10(tokens_total) - 6.0) / 5.0) if tokens_total else 0.0  # 1M -> 0, 100B -> 1
     intensity = _clamp01(math.log10(sessions) / 4.0) if sessions > 0 else 0.0  # 10k sessions -> 1
@@ -4457,22 +4449,18 @@ def _compute_year_signature(
         "breadth": round(breadth * 20, 1),
     }
     ranked = sorted(axes, key=lambda k: (-axes[k], SIGNATURE_AXIS_ORDER.index(k)))
-    primary, secondary = ranked[0], ranked[1]
     return {
         "energy": int(round(sum(axes.values()))),
         "axes": axes,
-        "signature_axis": primary,
-        "secondary_axis": secondary,
-        "archetype": dict(SIGNATURE_ARCHETYPES[primary]),
-        "secondary_archetype": dict(SIGNATURE_ARCHETYPES[secondary]),
+        "axes_ranked": ranked,
         "framing": (
             "Celebrate, never rank: no tiers, no 'beat my score', no comparisons with other people. "
-            "Hype the archetype and the user's own strongest axes; energy is a personal flourish, not a grade."
+            "energy is a personal flourish, not a grade."
         ),
         "formula": (
             "5 axes x 20: volume=log10(tokens) 1M..100B; intensity=log10(sessions) 1..10k; "
             "consistency=active_days/250 + streak/60; orchestration=peak concurrent agents 1..10 + "
-            "parallelism 1..3x; breadth=harnesses/8 + model families/12. archetype = strongest own axis."
+            "parallelism 1..3x; breadth=harnesses/8 + model families/12."
         ),
     }
 

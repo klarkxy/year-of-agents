@@ -1661,7 +1661,7 @@ class CollectTests(unittest.TestCase):
         self.assertTrue(0 <= sig["energy"] <= 100)
         self.assertNotIn("rarity", sig)
         self.assertEqual(set(sig["axes"]), {"volume", "intensity", "consistency", "orchestration", "breadth"})
-        self.assertEqual(set(sig["archetype"]), {"en", "zh"})
+        self.assertNotIn("archetype", sig)
         seed = hl["creative_seed"]
         self.assertTrue(1 <= seed["motif"] <= 36 and 1 <= seed["alt_motif"] <= 36)
         self.assertTrue(1 <= seed["transition"] <= 7 and 0 <= seed["hue"] < 360)
@@ -1702,27 +1702,25 @@ class CollectTests(unittest.TestCase):
         self.assertEqual(pi["long_paste_prompts"], 1)
         self.assertEqual(pi["p95_chars"], len("why is this failing?"))
 
-    def test_year_signature_always_flattering_no_tiers(self) -> None:
-        # A one-session newcomer still gets an archetype from their own strongest axis, no tier label
+    def test_year_signature_has_no_tiers_or_titles(self) -> None:
         light = collect._compute_year_signature(
             tokens_total=None, sessions=1, active_days=1, longest_streak=1,
             peak_concurrency=1, parallelism_ratio=1.0, harness_count=1, model_family_count=1,
         )
-        self.assertEqual(light["signature_axis"], "breadth")
-        self.assertEqual(light["archetype"]["en"], "Model Nomad")
-        self.assertNotIn("rarity", light)
+        self.assertEqual(light["axes_ranked"][0], "breadth")
+        for banned in ("rarity", "archetype", "title"):
+            self.assertNotIn(banned, light)
         conductor = collect._compute_year_signature(
             tokens_total=10**8, sessions=50, active_days=20, longest_streak=3,
             peak_concurrency=10, parallelism_ratio=3.0, harness_count=2, model_family_count=2,
         )
-        self.assertEqual(conductor["signature_axis"], "orchestration")
-        self.assertEqual(conductor["archetype"]["zh"], "Agent 指挥家")
+        self.assertEqual(conductor["axes_ranked"][0], "orchestration")
         maxed = collect._compute_year_signature(
             tokens_total=10**12, sessions=50000, active_days=365, longest_streak=365,
             peak_concurrency=50, parallelism_ratio=5.0, harness_count=20, model_family_count=40,
         )
         self.assertEqual(maxed["energy"], 100)
-        self.assertEqual(maxed["signature_axis"], "orchestration")  # tie-break order
+        self.assertEqual(maxed["axes_ranked"][0], "orchestration")  # tie-break order
 
     def test_devin_large_db_counts_only_indexed_messages(self) -> None:
         db_path = self.appdata / "devin" / "cli" / "sessions.db"

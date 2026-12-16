@@ -29,7 +29,7 @@ Ask once, in a single turn (use your native multiple-choice UI if available):
    - **A. Show it (default):** a small `Built with <Harness> · <Model> (<Effort>)` badge on the finale/poster. Only fields you genuinely know — omit unknown ones, never guess. Use human-readable product names (`MiniMax M4`, `Claude Opus 4.6`), never raw router/gateway ids like `remote-magpie~group~minimax-m4`.
    - **B. Hide it.**
 4. **Vibe (the deck's overall style)**
-   - **A. Surprise me — Showpiece (default):** theatrical and over-the-top, visual world rolled by `creative_seed`.
+   - **A. Surprise me — Showpiece (default):** theatrical and bold, visual world chosen from your data or rolled via `creative_seed`.
    - **B. Refined cinematic:** keynote / film-title elegance — restrained palette, huge type, slow confident motion.
    - **C. Playful retro:** games, arcade, old OS, zines — cheeky and toy-like.
    - **D. Cute & cozy:** soft colors, rounded shapes, warm jokes, gentle bounce.
@@ -66,7 +66,7 @@ Flags: `--scope metadata|prompts|deep`, `--projects public-github|none|all`, `--
 - `null` → skip the metric. Never invent, extrapolate, or round up to a nicer number.
 - Human-scale conversions (novels, books, flights) use `tokens_fresh`; `tokens_total` is mostly cache re-reads and is only for the giant raw counter.
 - Every derived claim must add up on screen: if you show parts and a total, the parts must sum to that total from the same field family.
-- Keep copy share-safe: affectionate roasts are welcome, sexual innuendo and jokes about the user's health or personal life are not — strangers will see this page.
+- Keep copy share-safe: playful roasts about coding habits in the data (4 AM sprints, weekend streaks, model-hopping) are welcome; sexual innuendo and digs about medical/mental health or personal/relationship life are not — strangers will see this page.
 - Money: `estimated_api_usd` is a **lower bound** when `is_lower_bound` is true — say "at least \$X".
 - Time: `wall_clock_hours` = time the user was on; `agent_hours` = parallel work their agents did. Never call `agent_hours` "hours you coded".
 - Models: use `models.family_breakdown` (router prefixes, casing, and preview/date suffixes merged) for "favorite model" claims, not the raw `models.breakdown`.
@@ -76,7 +76,7 @@ Flags: `--scope metadata|prompts|deep`, `--projects public-github|none|all`, `--
 
 Raw URL: `https://raw.githubusercontent.com/klarkxy/year-of-agents/main/<path>`
 
-- `skills/creative-craft/SKILL.md` — stage rules, 12 data pairings, 7 transitions, 36 visual worlds (pick via `creative_seed`).
+- `skills/creative-craft/SKILL.md` — stage principles, 14 data pairings, 7 transitions, 36 visual worlds (using `creative_seed` as an anti-convergence default, or invent your own).
 - `skills/viral-share/SKILL.md` — Share Hub: copy-paste text packs, Reel Mode, PNG posters, mobile/WeChat fallbacks, the zero-install trigger prompt.
 - `skills/harness-adapters/SKILL.md` — harness paths and parsing rules (only if not using `collect.py`).
 - `skills/public-oss-privacy/SKILL.md` — full privacy spec (only if auditing or writing a custom collector).
@@ -89,36 +89,36 @@ Output: **one self-contained offline HTML file** (inline CSS/JS, no CDN, no netw
 
 **Must-have (ship these before anything else):**
 
-1. Full-viewport slide deck (`100vw × 100dvh`), `←`/`→`/`Space`/click/swipe navigation, progress indicator.
-2. 6–9 cards. Card 1 is a cold open with **no numbers** — tease, don't spoil. Each card lands one punchline backed by a real number or pairing.
-3. A finale "trophy card": the Year Title, 3–4 killer stats, generator badge (if allowed), and a warm invite ("make your own").
+1. Full-viewport slide deck (`100vw × 100dvh`, `←`/`→`/`Space`/click/swipe navigation, progress indicator) as the default — or a world-native format (long tearable receipt, interactive retro OS desktop, scrollable map/board, tactile synth console) when the chosen visual world clearly demands it.
+2. A tight narrative arc (~6–9 beats is the sweet spot, no fixed count). Open with a cold teaser (**no numbers** on screen one — tease, don't spoil); each beat lands a clear punchline backed by real numbers or pairings.
+3. A finale "trophy card" (or reveal view): the Year Title, 3–4 killer stats, generator badge (if allowed), and a warm invite ("make your own").
 
-**Year Title — entirely yours to invent.** No formula, no preset list, no required axes: read the data, find what makes this user's year theirs, and name it. The only limits are length — main title ≤ 12 Chinese characters or ≤ 6 English words (it must sit on one poster line), optional subtitle / English line ≤ 40 characters — plus the general hype-never-rank and share-safe rules above.
+   **Year Title — entirely yours to invent.** No formula, no preset list, no required axes: read the data, find what makes this user's year theirs, and name it. The only limits are length — main title ≤ 12 Chinese characters or ≤ 6 English words (it must sit on one poster line), optional subtitle / English line ≤ 40 characters — plus the general hype-never-rank and share-safe rules above.
 4. One downloadable PNG poster (`<canvas>`, values read live from `#stats`).
-5. A share text copy button carrying the zero-install trigger prompt (see `viral-share`).
+5. A share text copy button carrying the exact zero-install trigger prompt (see `viral-share`).
 
 **Extras (only after must-haves work):** Reel Mode, second poster ratio, per-platform text packs, `G` grid overview, sound toggle, physics/WebGL toys, corner data/privacy modal.
 
-Whatever the vibe, the energy is maximal: this is a celebration, not a report. Commit to one visual world (see `creative-craft` §4 for how vibe and `creative_seed` pick it), one punchline per card, affectionate roasts.
+Match the chosen vibe with full commitment: this is a celebration, not a dashboard. Commit to one visual world (see `creative-craft` §4 — `creative_seed` is an anti-convergence default, not a cage), sharp punchlines, and affectionate roasts.
 
-### Taste bar: loud *and* beautiful
+### Taste bar: distinctive, *never* cluttered
 
-"浮夸" fails when it turns into clutter. Over-the-top is the goal; noise is not:
+Whether the vibe is maximal showpiece, quiet cinema, playful retro, or cozy charm, craft beats noise:
 
-- **One hero per card.** One giant number or line dominates; everything else is visibly secondary. If two things shout, cut one.
-- **Type does the heavy lifting.** At most 2 typefaces (system or inline only), a dramatic size jump between hero and body, tight letter-spacing on giant numerals, `font-variant-numeric: tabular-nums` for counters.
-- **Restrained palette per card**, bold shift *between* cards: 1 dominant + 1 accent + neutrals; body text contrast ≥ 4.5:1.
-- **Motion with intent.** Entrances stagger along the reading order and settle in ~0.4–0.9s with eased/spring curves; one signature transition used consistently; ambient loops stay subtle behind text. Respect `prefers-reduced-motion`.
-- **Texture over gimmicks.** Grain, foil, paper, glow, scanlines — whatever the world calls for — beats stacking unrelated effects.
-- **Empty space is drama.** Generous margins make the hero number feel huge; never fill a card edge to edge with stats.
+- **Clear visual hierarchy.** Every beat has an unmistakable focal point — a giant numeral, an interactive centerpiece, or a tight artifact layout where secondary details stay visibly subordinate.
+- **Typography & numerals with craft.** Intentional font pairing (system or inline only), strong scale contrast, `font-variant-numeric: tabular-nums` for counters, and readable body contrast (≥ 4.5:1).
+- **Cohesive world palette.** Honor the world's authentic materials — bold color shifts between beats when the vibe is theatrical, or a unified paper/blueprint/cinematic surface when consistency is the point.
+- **Motion with intent.** Purposeful pacing matched to the world (snappy arcade, mechanical clatter, or slow cinematic drift); ambient loops stay subtle behind text. Respect `prefers-reduced-motion`.
+- **Texture over gimmicks.** Commit to the materials the world calls for (grain, foil, newsprint, scanlines, paper folds) instead of stacking unrelated effects.
+- **Breathing room.** Let key moments breathe; never cram a screen edge to edge with analytics tables.
 
 ## 4. Verify Before Delivering
 
 A broken share is worse than no share. If you have a browser/Playwright/screenshot tool, open the file and check; otherwise re-read your code for each point:
 
-- Zero console errors; every card renders at **1440×900** and **390×844** (phone portrait) without overflow or clipped text.
+- Zero console errors; every card/view renders at **1440×900** and **390×844** (phone portrait) without overflow or clipped text.
 - Every number on screen matches `#stats` (spot-check 5).
-- Keyboard, swipe, and click navigation all work; the poster downloads and its text fits (`measureText`).
+- Navigation and primary interactions work on desktop and touch; the poster downloads and its text fits (`measureText`).
 - Copy buttons work on `file://` (clipboard fallback, see `viral-share`).
 
 Then clean up temp files and open the HTML locally if possible.

@@ -10,7 +10,7 @@ description: >-
 
 People share when two things click at once: (1) the result makes them feel like the **hero of their own year** (*"wait, my AI made THIS about me?"*), and (2) sharing takes **one tap, zero writing**.
 
-Build an in-theme **Share Hub** on the finale card. Every value is read live from `#stats` (never hardcode numbers).
+Build an in-theme **Share Hub** on the finale card. Every value is read live from `#stats` (never hardcode numbers). Follow the root `SKILL.md` split: ship the must-haves first (one `1080×1350` PNG poster + one share-text copy button carrying the exact trigger prompt below), then add extra platform packs, Reel Mode, and the wide poster if you have room.
 
 ---
 
@@ -36,28 +36,30 @@ Use the one matching the page language. Copy it **without** the user's own style
 
 Live URL: `location.protocol.startsWith('http') ? location.href : ''` — never embed a `file://` path. Optionally a small input where the user pastes a published URL, updating all copy live.
 
-### A. WeChat / Moments / Jike / Group Chat
+**Only the Trigger Prompt (§2) is verbatim.** For the surrounding share copy, the examples below are starting points — match your deck's voice and spotlight this user's **3–4 strongest or funniest real stats** (skip weak ones like `peak_agents: 1` or a tiny streak). Ship one primary copy button matching the page language first; treat the extra platform buttons below as extras.
+
+### A. WeChat / Moments / Jike / Group Chat (Example)
 ```text
 我的 <year> Agent 年度报告：《<Year Title>》🔥
-<sessions> 场会话 · <tokens> Tokens · 最长连续 <streak> 天 · 最多同时指挥 <peak_agents> 个 Agent
+<3–4 strongest real stats, e.g. sessions · tokens · streak · peak_agents>
 <If live URL: 在线体验 👉 <URL>>
 
 想让你的 Agent 也给你做一份？把下面这句话发给它：
 <中文 trigger prompt>
 ```
 
-### B. X / Twitter (`https://twitter.com/intent/tweet?text=<encodeURIComponent(tweet)>`, ≤ 280 chars)
+### B. X / Twitter (Extra — `https://twitter.com/intent/tweet?text=<encodeURIComponent(tweet)>`, ≤ 280 chars)
 ```text
 My <year> Year of Agents: "<Year Title>" ⚡
-<sessions> sessions · <tokens> tokens · <streak>-day streak · <peak_agents> agents at once
+<3–4 strongest real stats>
 <If live URL: <URL>>
 Let your agent make yours (zero install): https://github.com/klarkxy/year-of-agents
 ```
 
-### C. Xiaohongshu / Short-Video Caption
+### C. Xiaohongshu / Short-Video Caption (Extra)
 Emoji hook + Year Title + 3 bullet highlights + "提示词放评论区 / 复制下方提示词丢给任意 AI Agent 就能复刻" + the Chinese trigger prompt.
 
-### D. Prompt-Only Button
+### D. Prompt-Only Button (Extra)
 Copies only the trigger prompt — for comment sections.
 
 **Clipboard must work on `file://`:** try `navigator.clipboard.writeText`, and on failure fall back to a hidden `<textarea>` + `document.execCommand('copy')`; if that also fails, show the text in a selectable box. Always show a visible "已复制 / Copied" confirmation.

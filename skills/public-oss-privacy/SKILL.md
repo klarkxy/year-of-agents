@@ -8,7 +8,7 @@ description: >-
 
 # Privacy Tiers, Scrubbing & Fail-Closed Public GitHub Rules
 
-Everything emitted into `year-of-agents-stats.json` obeys explicit user consent from the 2-question pre-flight check, enforced structurally inside `scripts/collect.py`.
+Everything emitted into `year-of-agents-stats.json` obeys explicit user consent from the pre-flight scope confirmation in root `SKILL.md`, enforced structurally inside `scripts/collect.py`.
 
 ## 1. Data Depth Tiers (`--scope`)
 

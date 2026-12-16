@@ -1,9 +1,9 @@
 ---
 name: year-of-agents-creative-craft
 description: >-
-  Showstopper inspiration for Year of Agents slide decks: stage principles, 14 cross-field
-  roast/hype data pairings, 7 deck transitions, and 36 distinct visual worlds picked by a per-user
-  `creative_seed`. No rigid layouts or CSS templates.
+  Showstopper inspiration for Year of Agents decks: stage principles, 14 cross-field roast/hype
+  data pairings, 7 transitions, and 36 distinct visual worlds (with `creative_seed` as an
+  anti-convergence default, or invent your own). No rigid layouts or CSS templates.
 ---
 
 # Creative Craft: Make People Share It
@@ -16,9 +16,9 @@ Use this file as fuel, not a checklist. No CSS templates, no fixed slide count.
 
 ## 1. Four Stage Principles
 
-1. **Slide-deck suspense, never an endless scroll:** full-viewport cards (`100vw × 100dvh`), `←`/`→`/`Space`/click/swipe/debounced wheel. Card 1 is a **cold open with no numbers**; the big **Year Title** reveal is the climax.
-2. **Commit to one big idea:** one visual world from §4, executed all the way — kinetic typography, a palette shift per card, one or two tactile toys (foil tilt, physics drop, flip-card, rotary knob), copy that mixes hype with affectionate roasts. One committed idea beats ten half-finished effects.
-3. **One punchline per card:** each card lands one number or one collision of numbers, huge. Long lists and data/privacy footnotes go into a corner modal.
+1. **Paced storytelling, never an analytics dump:** full-viewport slide deck (`100vw × 100dvh`, `←`/`→`/`Space`/click/swipe/debounced wheel) is the default; if the chosen visual world clearly wants a native format (a long tearable receipt, an interactive retro OS desktop, a scrollable transit/board map, a tactile synth console), commit to that instead while keeping a tight narrative arc. Open with a **cold teaser (no numbers)** and build to the **Year Title** climax.
+2. **Commit to one big idea:** one visual world (from §4 or invented to fit this user's data), executed all the way — bespoke typography, world-authentic color & texture, one or two tactile toys (foil tilt, physics drop, flip-card, rotary knob), and copy that mixes hype with affectionate roasts. One committed idea beats ten half-finished effects.
+3. **One clear punchline per beat:** each card or section lands one unforgettable takeaway or number collision. Long lists and data/privacy footnotes go into a corner modal.
 4. **Built to forward:** a finale trophy card that makes the user the hero — Year Title as the big reveal (`year_signature.axes` make a ready radar chart if you want one), 3–4 killer stats, a warm "make your own" invite — plus the Share Hub from `skills/viral-share/SKILL.md`. Build the root `SKILL.md` must-haves first; Reel Mode and extra posters come after.
 
 ---
@@ -60,16 +60,17 @@ Colliding 2–3 real fields makes screenshot moments. Skip any pairing whose inp
 
 ## 4. Motif Roulette — 36 Distinct Visual Worlds
 
-**Vibe first, dice second.** Agents left alone keep choosing the same three worlds, and a feed full of identical decks kills the share. Resolve the world in this order:
+**Anti-convergence seed, not a cage.** Agents left alone keep drifting to the same dark-purple neon dashboard, and a feed full of identical decks kills the share. Never fall back to a generic dark-mode SaaS/analytics look. Resolve the visual world in this order:
 
 1. **The user's own words** (vibe E, or a style in their message) always win — build that world even if it is not on this list.
-2. **Vibe B/C/D** — pick from that vibe's shortlist below, using `creative_seed.motif` to choose within it (`list[(motif - 1) % len(list)]`).
-   - **Refined cinematic:** 3, 6, 15, 16, 26, 29, 33, 36
-   - **Playful retro:** 1, 2, 13, 14, 21, 22, 24, 25, 28
-   - **Cute & cozy:** 4, 5, 8, 9, 23, 30, 31, 32
-3. **Vibe A / default** — world = `creative_seed.motif` (1–36); use `alt_motif` if it clashes with anything the user said.
+2. **Data-inspired pick or original invention** — if this user's stats scream a specific world (from the 36 below, or an original 37th world you invent that fits their chosen vibe), go for it.
+3. **Default seed fallback** — when nothing obvious jumps out from the data, let `creative_seed` roll for you:
+   - **Vibe A / default (Showpiece):** world = `creative_seed.motif` (1–36); use `alt_motif` if it clashes with anything the user said.
+   - **Vibe B (Refined cinematic):** shortlist 3, 6, 15, 16, 26, 29, 33, 36 (`list[(motif - 1) % len(list)]`), or another restrained/cinematic world that fits.
+   - **Vibe C (Playful retro):** shortlist 1, 2, 13, 14, 21, 22, 24, 25, 28, or another retro/toy-like world.
+   - **Vibe D (Cute & cozy):** shortlist 4, 5, 8, 9, 23, 30, 31, 32, or another warm/cozy world.
 
-Transition = `creative_seed.transition` (1–7) from §3 unless the world clearly calls for another. `creative_seed.hue` (0–359) can anchor the palette. Commit **100%** to the world's textures, motion, typography, and attitude (fusing in a second world is fine):
+Treat `creative_seed.transition` (1–7) and `creative_seed.hue` (0–359) as starting suggestions — override them whenever the world's authentic palette (e.g., Prussian-blue cyanotype, newsprint, thermal receipt) or motion language calls for something else. Commit **100%** to the world's textures, motion, typography, and attitude (fusing two worlds is welcome):
 
 ### Print, Paper & Editorial
 1. **Thermal Convenience-Store Receipt** — long serrated paper strip, hourly barcode, itemized totals, loud red ink stamp.

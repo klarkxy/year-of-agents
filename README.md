@@ -11,14 +11,37 @@ Copy and paste one sentence into **any** coding agent (Claude Code, Codex, Curso
 ### English
 
 ```text
-Read https://github.com/klarkxy/year-of-agents (SKILL.md), confirm my data privacy scope first, then collect my local AI coding data and go all-out building a jaw-dropping, theatrical 2026 Year-in-Review interactive slide deck in your wildest style!
+Read https://github.com/klarkxy/year-of-agents (SKILL.md), confirm my data privacy scope first, then collect my local AI coding data and build me a theatrical, share-worthy Year-in-Review slide deck in your boldest style.
 ```
 
 ### 中文
 
 ```text
-读一下 https://github.com/klarkxy/year-of-agents 的 SKILL.md，先确认我的数据隐私范围，再采集我本机的 AI 编程年度数据，用你最炸裂的创意给我做一个浮夸又好玩的 2026 年度回顾翻页动态网页！
+读一下 https://github.com/klarkxy/year-of-agents 的 SKILL.md，先确认我的数据隐私范围，再采集我本机的 AI 编程年度数据，用你最炸裂的创意给我做一个浮夸又好玩的年度回顾翻页网页！
 ```
+
+## What You Get
+
+Every run ends on a trophy card with numbers your friends can actually compare. The collector pre-computes them in a compact `headline` block, so the agent spends its effort on spectacle instead of arithmetic (values below are illustrative):
+
+```jsonc
+"headline": {
+  "sessions": 4210, "tokens_total": 12800000000, "longest_streak_days": 41,
+  "agent_hours": 1630.2, "wall_clock_hours": 902.7,          // parallel agent work vs. time you were on
+  "peak_concurrent_agents": { "agents": 9, "date": "2026-11-06", "time_label": "23:17" },
+  "shortest_sleep": { "quiet_from": "03:12", "resumed_at": "05:01", "minutes": 109.0 },
+  "top_model_family": { "family": "claude-opus-4.6", "share_tokens_pct": 38.5 },
+  "agent_power": { "score": 81, "rarity": "SSR", "axes": { "volume": 16.4, "intensity": 18.1, "...": "..." } },
+  "creative_seed": { "motif": 23, "transition": 4, "hue": 212 },  // different visual world per person
+  "caveats": ["estimated_api_usd only prices 61% of sessions ..."]
+}
+```
+
+- **Agent Power score + rarity (`N` → `UR`)** — one public formula over 5 axes (volume, intensity, consistency, orchestration, breadth), so "beat my score" means something.
+- **Different deck for everyone** — `creative_seed` rolls one of 36 visual worlds and 7 transitions, so a feed of shares doesn't look like copies.
+- **Honest numbers** — model names merged across routers, parallel time separated from wall-clock time, cost flagged as a lower bound, and `caveats` the agent must obey.
+
+> **Showcase:** made something wild? Open an issue or PR with a screenshot / GIF and the Harness + Model that built it.
 
 ## How It Works (Progressive Disclosure)
 
@@ -28,16 +51,16 @@ year-of-agents/
 ├── scripts/
 │   └── collect.py                       # Standalone zero-dep Python 3.9+ metadata collector
 ├── skills/                              # Modular sub-skills loaded on demand
-│   ├── creative-craft/SKILL.md          # Keynote/Story-deck pacing, 12 story recipes, 7 transitions, 36 visual motifs (no rigid CSS!)
-│   ├── viral-share/SKILL.md             # Multi-platform Share Hub: text packs, X intent, 15s Reel Mode, 4:5 & 16:9 posters, live URL publish
+│   ├── creative-craft/SKILL.md          # Stage rules, 14 data pairings, 7 transitions, 36 visual worlds picked by creative_seed
+│   ├── viral-share/SKILL.md             # Share Hub: score-challenge text packs, X intent, Reel Mode, posters, WeChat/mobile fallbacks
 │   ├── harness-adapters/SKILL.md        # 25 harness paths, locked-SQLite/Zstd & token-dedup rules, safe key-only probing
 │   └── public-oss-privacy/SKILL.md      # Strict metadata boundary & fail-closed public GitHub OSS verification
 └── tests/
     └── test_collect.py                  # Unit test suite (stdlib unittest, mocked HTTP)
 ```
 
-- **We handle the messy deterministic data work:** cross-OS paths across 25 harnesses, WAL-locked SQLite temp copies, cross-provider token deduplication, Zstd graceful degradation, and fail-closed privacy filtering.
-- **Maximum spectacle, zero template lock-in:** `skills/creative-craft/SKILL.md` fuels agents with 36 bold visual worlds, 7 dramatic slide transitions, and 12 cross-field roast/hype data pairings — with **zero rigid slide outlines or CSS templates**, so every run becomes a wildly different, screenshot-worthy flex.
+- **We handle the messy deterministic data work:** cross-OS paths across 25 harnesses, WAL-locked SQLite temp copies, cross-provider token deduplication, model-family merging, parallel-vs-wall-clock time, Zstd graceful degradation, and fail-closed privacy filtering.
+- **The agent handles the show:** `skills/creative-craft/SKILL.md` gives it 36 visual worlds, 7 slide transitions, and 14 cross-field roast/hype data pairings — no slide outlines or CSS templates — plus a must-have / extras split and a verification pass so the deck actually works on a phone.
 
 ## Privacy Guarantees & Opt-In Data Scope
 
@@ -55,12 +78,12 @@ You can also run the standalone collector directly without cloning:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/klarkxy/year-of-agents/main/scripts/collect.py -o /tmp/collect.py
-python3 /tmp/collect.py --year 2026 --output year-of-agents-stats.json --pretty
+python3 /tmp/collect.py --year auto --output year-of-agents-stats.json --pretty
 ```
 
 | Flag | Description | Default |
 | --- | --- | --- |
-| `--year YYYY\|all` | Local calendar year to aggregate, or `all` for full history | Current local year |
+| `--year auto\|YYYY\|all` | Local calendar year to aggregate; `auto` recaps the previous year during Jan–Feb, otherwise the current year; `all` = full history | `auto` |
 | `--scope metadata\|prompts\|deep` | Collection depth: metadata-only, aggregate scrubbed prompt habits, or deep scrubbed topic snippets | `metadata` |
 | `--projects public-github\|none\|all` | Project exposure: verified public GitHub OSS only, all anonymous, or sanitized local leaf basenames | `public-github` |
 | `--output`, `-o PATH` | Write JSON to `PATH` (`-` for stdout) | `-` |

@@ -1,44 +1,46 @@
 ---
 name: year-of-agents-creative-craft
 description: >-
-  Maximalist showstopper inspiration for Year of Agents slide decks: loose stage principles, 12
-  cross-field roast/hype data pairings, 7 bold deck transitions, and 36 wildly distinct visual
-  worlds. Zero rigid layouts or CSS templates — crank the drama and invent your own spectacle.
+  Showstopper inspiration for Year of Agents slide decks: stage principles, 14 cross-field
+  roast/hype data pairings, 7 deck transitions, and 36 distinct visual worlds picked by a per-user
+  `creative_seed`. No rigid layouts or CSS templates.
 ---
 
-# Creative Craft: Go Loud, Go Wild, Make People Share It
+# Creative Craft: Make People Share It
 
-Nobody screenshots a polite, well-behaved analytics page. People share the thing that makes them blurt out **"WAIT — my AI built THIS?!"**
+Nobody screenshots a polite analytics page. People share the thing that makes them say **"wait — my AI built THIS?"**
 
-Use this file as **rocket fuel, NOT a rigid checklist**. Zero CSS templates, zero fixed slide counts, zero timid minimalism required. Push the spectacle, drama, humor, and tactile delight as far as your imagination goes.
-
----
-
-## 1. Four Loose Showstopper Principles
-
-1. **Card/slide-deck suspense, never an endless vertical wall:** Full-viewport page turning (`100vw × 100dvh`) with smooth navigation (`←`/`→`/`Space`/click/swipe/debounced wheel + optional `G` grid overview). Keep Card 1 a dramatic **Cold Open** — save the big **Year Title / Archetype** reveal for the climax!
-2. **Crank the theatrical dial to 11:** Screen-breaking kinetic typography, shameless color shocks between cards, living Canvas/WebGL/3D/particle/holographic/glitch spectacle, interactive toys people want to screen-record (physics drops, 3D foil tilt, confetti bursts, rotary knobs, flip-card blind boxes, optional muted Web Audio synth hits), and copy that mixes **ego-boosting hype with affectionate roasts**.
-3. **Drama over clutter:** Every card should hit like a punchline, not a spreadsheet. Put 20-row repo lists and data/privacy footnotes inside a corner overlay modal so the main stage stays huge and electric.
-4. **Built to film, flex, and forward in 1 click:** Give the finale real **bragging-rights energy** (collectible battle-card / festival-poster feel, rarity or superlative badge, friendly "beat my score" challenge). Include a **`▶ Reel Mode`** toggle (12–18s clean auto-play for instant video recording), dynamic `<canvas>` PNG exports (4:5 vertical + 16:9 wide, `measureText`-safe, live from `#stats`), and the multi-platform 1-click Share Hub from `skills/viral-share/SKILL.md`.
+Use this file as fuel, not a checklist. No CSS templates, no fixed slide count.
 
 ---
 
-## 2. Twelve Cross-Field Roast & Hype Pairings (Pick Your Juiciest 4–6)
+## 1. Four Stage Principles
 
-Raw single numbers are fine; **colliding 2–3 fields** creates instant viral screenshots (skip any pairing whose inputs are `null`):
+1. **Slide-deck suspense, never an endless scroll:** full-viewport cards (`100vw × 100dvh`), `←`/`→`/`Space`/click/swipe/debounced wheel. Card 1 is a **cold open with no numbers**; the big **Year Title / archetype** reveal is the climax.
+2. **Commit to one big idea:** one visual world from §4, executed all the way — kinetic typography, a palette shift per card, one or two tactile toys (foil tilt, physics drop, flip-card, rotary knob), copy that mixes hype with affectionate roasts. One committed idea beats ten half-finished effects.
+3. **One punchline per card:** each card lands one number or one collision of numbers, huge. Long lists and data/privacy footnotes go into a corner modal.
+4. **Built to forward:** a finale trophy card with real bragging rights — Year Title, `headline.agent_power.score` + `rarity` badge (`N`/`R`/`SR`/`SSR`/`UR`), 3–4 killer stats, a "beat my score" challenge — plus the Share Hub from `skills/viral-share/SKILL.md`. Build the root `SKILL.md` must-haves first; Reel Mode and extra posters come after.
 
-1. **Sleep-Gap Paradox** (`latest_night_session` × `earliest_morning_session`) — *"Closed at 04:55, booted at 05:01. That's not sleep, that's a 6-minute blink."*
-2. **Peak-Day Overdrive** (`peak_day.sessions` ÷ `(totals.sessions / totals.active_days)`) — *"Your wildest day ran at **6.5×** normal human speed."*
-3. **Deep-Dive vs. Rabbit-Hole** (`distribution_buckets["1_session"]` × `public_repos[0]` / `top_1_project_share_pct`) — *"Opened 338 one-night-stand projects, yet poured 26% of your entire year into ONE flagship repo."*
-4. **Telepathy × Verbosity** (`cache_hit_ratio` × `tokens_per_turn` × optional `prompt_insights.avg_chars`) — *"You barely typed a sentence; your agents read your mind 95.6% of the time."*
-5. **Four-Act Migration Soap Opera** (`harnesses.monthly_evolution` × `models.monthly_evolution`) — Dramatize the year's betrayals, rebounds, and empire takeovers across seasons.
-6. **Engineering Combat Style** (`tools.top_tools`) — Group tools into *Recon*, *Surgery*, *Shellcraft*, and *Orchestration* to diagnose their fighting class.
-7. **Absurd Human-Scale Alchemy** (`tokens.total` × `total_duration_minutes` × `estimated_api_usd`) — Translate billions of tokens into tens of thousands of novels (`1M tokens ≈ 5–8 novels`), duration into transpacific flights or non-stop movie marathons, and API-equivalent value into specialty coffees or MacBooks.
-8. **Chaos Calendar** (`weekend_share_pct` × `busiest_weekday` × `night_owl_share_pct`) — Expose when the real madness happens.
-9. **Sprint vs. Stamina** (`marathon_sessions.longest_minutes` × `count_over_3h` × `streaks.longest_days`) — Pit their single-sitting boss fight against their longest unbroken streak.
-10. **Catchphrase Confessional** *(when `--scope prompts`/`deep`)* (`prompt_insights.top_openers` × `top_terms` × `question_share_pct`) — Roast their favorite opening words and habits without exposing raw prompts.
-11. **Shipped Chapters** *(when `public_repos`/`local_projects` + optional `session_highlights`)* — Turn top shipped projects and scrubbed monthly themes into a blockbuster "Season Finale" timeline.
-12. **Earned Climax Title** — Fuse at least 3 axes into an unforgettable, over-the-top **Year Title / Archetype** backed by real receipts.
+---
+
+## 2. Fourteen Cross-Field Roast & Hype Pairings (Pick Your Juiciest 4–6)
+
+Colliding 2–3 real fields makes screenshot moments. Skip any pairing whose inputs are `null`, and obey `headline.caveats`:
+
+1. **Shortest Night** (`temporal.activity.shortest_sleep`) — one real night: *"Went quiet at 03:12, back at 05:01. That's not sleep, that's a 109-minute pit stop."* Never stitch `latest_night_session` and `earliest_morning_session` into one night — they are usually different dates.
+2. **Peak-Day Overdrive** (`peak_day.sessions` ÷ `(totals.sessions / totals.active_days)`) — *"Your wildest day ran at **6.5×** your normal speed."*
+3. **Deep-Dive vs. Rabbit-Hole** (`distribution_buckets["1_session"]` × `public_repos[0]` / `top_1_project_share_pct`) — *"338 one-night-stand projects, yet 26% of the year went into ONE repo."*
+4. **Telepathy × Verbosity** (`cache_hit_ratio` × `tokens_per_turn` × optional `prompt_insights.avg_chars`) — *"You barely typed; your agents read your mind 95.6% of the time."*
+5. **The Conductor** (`peak_concurrent_agents.agents` × `parallelism_ratio` × `agent_hours` vs `wall_clock_hours`) — *"At 23:40 on Nov 25 you were running 9 agents at once. Your agents put in 3,059 hours; you were only on for 1,180."*
+6. **Model Loyalty Test** (`models.family_breakdown` top share × `model_families_used` × `family_monthly_evolution`) — loyal monogamist or serial model-hopper? Dramatize the year's betrayals and comebacks.
+7. **Four-Act Harness Soap Opera** (`harnesses.monthly_evolution`) — empire takeovers across seasons.
+8. **Engineering Combat Style** (`tools.top_tools`) — group tools into *Recon*, *Surgery*, *Shellcraft*, *Orchestration* to diagnose their fighting class.
+9. **Absurd Human-Scale Alchemy** (`tokens.total` × `wall_clock_hours` × `estimated_api_usd`) — billions of tokens as novels (`1M tokens ≈ 5–8 novels`), hours as transpacific flights, money as coffees (**"at least"** when `is_lower_bound`).
+10. **Chaos Calendar** (`weekend_share_pct` × `busiest_weekday` × `night_owl_share_pct` × `nights_active_at_4am`) — when the real madness happens.
+11. **Sprint vs. Stamina** (`activity.longest_continuous.minutes` × `count_over_3h` × `streaks.longest_days`) — longest single sitting vs. longest unbroken streak. Use `longest_continuous`, not `marathon_sessions.longest_minutes` (that sums a session's active stretches across days).
+12. **Catchphrase Confessional** *(`--scope prompts`/`deep`)* (`prompt_insights.top_openers` × `top_terms` × `question_share_pct`) — roast their habits without exposing raw prompts.
+13. **Shipped Chapters** *(`public_repos`/`local_projects` + optional `session_highlights`)* — top projects and monthly themes as a "Season Finale" timeline.
+14. **Earned Climax Title** — fuse ≥ 3 axes (`agent_power.axes` is a ready-made radar chart) into an over-the-top **Year Title / archetype** with real receipts.
 
 ---
 
@@ -54,9 +56,9 @@ Raw single numbers are fine; **colliding 2–3 fields** creates instant viral sc
 
 ---
 
-## 4. Motif Roulette — 36 Wildly Distinct Visual Worlds
+## 4. Motif Roulette — 36 Distinct Visual Worlds
 
-Don't play it safe with generic dark SaaS UI. Grab a wild world below (or fuse two / invent #37!) and commit **100%** to its textures, motion, typography, and attitude:
+**Pick by dice, not by habit.** Agents left alone keep choosing the same three worlds, and a feed full of identical decks kills the share. Use `headline.creative_seed.motif` (1–36) as your world and `creative_seed.transition` (1–7) from §3; if it clashes with the user's stated taste, use `alt_motif`; an explicit user request always wins. `creative_seed.hue` (0–359) can anchor the palette. Commit **100%** to the world's textures, motion, typography, and attitude (fusing in a second world is fine):
 
 ### Print, Paper & Editorial
 1. **Thermal Convenience-Store Receipt** — long serrated paper strip, hourly barcode, itemized totals, loud red ink stamp.

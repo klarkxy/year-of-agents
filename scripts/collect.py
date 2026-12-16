@@ -18,6 +18,7 @@ from datetime import date, datetime, timedelta, timezone, tzinfo
 import hashlib
 import io
 import json
+import math
 import os
 from pathlib import Path
 import platform
@@ -35,8 +36,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-SCHEMA_VERSION = "1.0"
-COLLECTOR_VERSION = "0.1.0"
+SCHEMA_VERSION = "1.1"
+COLLECTOR_VERSION = "0.2.0"
 SESSION_GAP_SECONDS = 3600
 MAX_SINGLE_SPAN_HOURS = 12
 NIGHT_START_HOUR = 21
@@ -56,6 +57,7 @@ HIGHLIGHTS_PER_MONTH = 4
 MAX_LOCAL_PROJECTS = 30
 MAX_SNIPPET_CHARS = 90
 MAX_OPENER_CHARS = 12
+DEVIN_LARGE_DB_BYTES = 250 * 1024 * 1024
 
 # Public API pricing in USD per 1M tokens:
 # (lowercase substring pattern, input_usd, output_usd, cache_read_usd, cache_write_usd)
@@ -2874,7 +2876,7 @@ def collect_devin(ctx: AdapterContext) -> AdapterResult:
         return AdapterResult(status="not_found")
 
     sessions_map: dict[str, SessionRecord] = {}
-    large_db = db_path.stat().st_size > 250 * 1024 * 1024
+    large_db = db_path.stat().st_size > DEVIN_LARGE_DB_BYTES
     try:
         with open_sqlite_copy(db_path) as conn:
             tables = sqlite_tables(conn)
@@ -2907,15 +2909,20 @@ def collect_devin(ctx: AdapterContext) -> AdapterResult:
 
             if "message_nodes" in tables:
                 if large_db:
-                    # Index-only count per session_id avoids scanning multi-GB JSON blobs
-                    for sid_raw, cnt in conn.execute(
-                        "SELECT session_id, COUNT(*) FROM message_nodes GROUP BY session_id"
-                    ):
-                        sess = sessions_map.get(str(sid_raw))
-                        if sess is not None and cnt > 0:
-                            sess.has_turns = True
-                            sess.assistant_turns = cnt // 2
-                            sess.user_turns = cnt - sess.assistant_turns
+                    # Raw message_nodes rows include tool calls/results, so COUNT(*) inflates turns ~10x.
+                    # The FTS docsize table only indexes real user-input/assistant text rows (row_id
+                    # matches message_nodes.row_id), giving an index-only count without reading blobs.
+                    # Sessions missing from the index keep honest null turns instead of inflated ones.
+                    if "message_search_docsize" in tables:
+                        for sid_raw, cnt in conn.execute(
+                            "SELECT mn.session_id, COUNT(*) FROM message_search_docsize d "
+                            "JOIN message_nodes mn ON mn.row_id = d.id GROUP BY mn.session_id"
+                        ):
+                            sess = sessions_map.get(str(sid_raw))
+                            if sess is not None and cnt > 0:
+                                sess.has_turns = True
+                                sess.assistant_turns = (cnt + 1) // 2
+                                sess.user_turns = cnt - sess.assistant_turns
                 else:
                     for sid_raw, raw_cm, created_at in conn.execute(
                         "SELECT session_id, chat_message, created_at FROM message_nodes"
@@ -4195,6 +4202,266 @@ def _build_session_highlights(matched: list[SessionRecord], local_tz: tzinfo) ->
     return selected
 
 
+# ---------------------------------------------------------------------------
+# Model families, activity timeline, and share-ready headline
+# ---------------------------------------------------------------------------
+
+_MODEL_BRANDS = ("claude", "gpt", "gemini", "deepseek", "kimi", "grok", "minimax", "glm", "qwen")
+_MODEL_ROUTER_LEAD_RE = re.compile(r"^(?:auto|group|default|router)[-_]+")
+_MODEL_DATE_SUFFIX_RE = re.compile(r"(?<=[a-z0-9])[-_@](?:\d{8}|\d{4}-\d{2}-\d{2}|\d{4})$")
+_MODEL_CHANNEL_SUFFIX_RE = re.compile(r"[-_](?:preview|latest|exp|experimental|beta)$")
+_MODEL_DASHED_VERSION_RE = re.compile(r"(?<=[-a-z])(\d+)-(\d)(?=-|$)")
+_MODEL_BARE_ALIASES = (
+    (re.compile(r"^(?:opus|sonnet|haiku)(?:-|$)"), "claude"),
+    (re.compile(r"^k\d"), "kimi"),
+    (re.compile(r"^m\d"), "minimax"),
+)
+_MODEL_EMBEDDED_BRAND_RE = re.compile(r"(?:^|-)(" + "|".join(_MODEL_BRANDS) + r")-")
+
+MIN_SLEEP_GAP_MINUTES = 60
+MAX_SLEEP_GAP_HOURS = 16
+SLEEP_CORE_START_HOUR = 2
+SLEEP_CORE_END_HOUR = 6
+RARITY_TIERS = ((85, "UR"), (70, "SSR"), (55, "SR"), (40, "R"), (0, "N"))
+CREATIVE_MOTIF_COUNT = 36
+CREATIVE_TRANSITION_COUNT = 7
+
+
+def canonical_model_family(model: str) -> str:
+    """Collapse router prefixes, casing, date/preview suffixes into one model family id.
+
+    `klarkxy/kimi-k3.1-pro`, `kimi-code-cn~k3.1-pro` and `KIMI-K3.1-Pro-Preview` all
+    become `kimi-k3.1-pro`; `claude-opus-4-6-20260101` becomes `claude-opus-4.6`.
+    """
+    low = model.strip().lower()
+    parts = [p for p in re.split(r"[/~]", low) if p]
+    if not parts:
+        return low
+    leaf = _MODEL_ROUTER_LEAD_RE.sub("", parts[-1]) or parts[-1]
+    for _ in range(2):
+        leaf = _MODEL_DATE_SUFFIX_RE.sub("", leaf)
+        leaf = _MODEL_CHANNEL_SUFFIX_RE.sub("", leaf)
+    leaf = _MODEL_DASHED_VERSION_RE.sub(r"\1.\2", leaf)
+    brand_hit = _MODEL_EMBEDDED_BRAND_RE.search(leaf)
+    if brand_hit and brand_hit.start(1) > 0:
+        leaf = leaf[brand_hit.start(1):]  # vendor-wrapped names, e.g. kiro-claude-opus-5.5
+    if not any(b in leaf for b in _MODEL_BRANDS):
+        prefix = " ".join(parts[:-1])
+        brand = next((b for b in _MODEL_BRANDS if b in prefix), None)
+        if brand is None:
+            brand = next((b for pat, b in _MODEL_BARE_ALIASES if pat.match(leaf)), None)
+        if brand:
+            leaf = f"{brand}-{leaf}"
+    return leaf
+
+
+def session_active_segments(s: SessionRecord) -> list[tuple[datetime, datetime]]:
+    """Split a session into continuous active segments (gaps > SESSION_GAP_SECONDS break them).
+
+    Mirrors `SessionRecord.duration_minutes` so segment lengths sum to the same active time.
+    """
+    anchor = s.started_at or s.ended_at
+    if anchor is None:
+        return []
+    if s.explicit_duration_minutes is not None and 0 < s.explicit_duration_minutes <= 24 * 60:
+        return [(anchor, anchor + timedelta(minutes=s.explicit_duration_minutes))]
+    if len(s.event_timestamps) >= 2:
+        ordered = sorted(s.event_timestamps)
+        segs: list[tuple[datetime, datetime]] = []
+        seg_start = ordered[0]
+        prev = ordered[0]
+        for curr in ordered[1:]:
+            if (curr - prev).total_seconds() > SESSION_GAP_SECONDS:
+                segs.append((seg_start, prev))
+                seg_start = curr
+            prev = curr
+        segs.append((seg_start, prev))
+        segs = [(a, b) for a, b in segs if b > a]
+        if segs:
+            return segs
+    if s.started_at is not None and s.ended_at is not None:
+        delta_min = (s.ended_at - s.started_at).total_seconds() / 60.0
+        if 0 < delta_min <= MAX_SINGLE_SPAN_HOURS * 60:
+            return [(s.started_at, s.ended_at)]
+    return []
+
+
+def _analyze_activity_timeline(matched: list[SessionRecord], local_tz: tzinfo) -> dict[str, Any]:
+    """Agent-hours vs wall-clock hours, peak concurrency, longest sitting, and real overnight gaps."""
+    segs: list[tuple[datetime, datetime, str]] = [
+        (a, b, s.harness) for s in matched for a, b in session_active_segments(s)
+    ]
+    empty = {
+        "agent_hours": None,
+        "wall_clock_hours": None,
+        "parallelism_ratio": None,
+        "peak_concurrency": None,
+        "longest_continuous": None,
+        "shortest_sleep": None,
+        "nights_active_at_4am": 0,
+    }
+    if not segs:
+        return empty
+
+    agent_sec = sum((b - a).total_seconds() for a, b, _ in segs)
+
+    merged: list[list[datetime]] = []
+    for a, b, _ in sorted(segs, key=lambda x: (x[0], x[1])):
+        if merged and a <= merged[-1][1]:
+            if b > merged[-1][1]:
+                merged[-1][1] = b
+        else:
+            merged.append([a, b])
+    wall_sec = sum((b - a).total_seconds() for a, b in merged)
+
+    # Peak concurrency sweep (ends sort before starts at the same instant)
+    events: list[tuple[datetime, int]] = []
+    for a, b, _ in segs:
+        events.append((a, 1))
+        events.append((b, -1))
+    events.sort(key=lambda e: (e[0], e[1]))
+    cur = 0
+    peak = 0
+    peak_at: datetime | None = None
+    for t, delta in events:
+        cur += delta
+        if cur > peak:
+            peak = cur
+            peak_at = t
+
+    longest = max(segs, key=lambda x: ((x[1] - x[0]).total_seconds(), x[0]))
+    longest_local = longest[0].astimezone(local_tz)
+
+    # Overnight quiet windows: a gap counts for night D only if it overlaps D+1 02:00-06:00 local;
+    # each night keeps its longest such gap (the real "sleep"), nights without one are skipped.
+    nights: dict[date, tuple[float, datetime, datetime]] = {}
+    for prev_blk, next_blk in zip(merged, merged[1:]):
+        gap_start, gap_end = prev_blk[1], next_blk[0]
+        gap_sec = (gap_end - gap_start).total_seconds()
+        if gap_sec <= 0 or gap_sec > MAX_SLEEP_GAP_HOURS * 3600:
+            continue
+        gs_l = gap_start.astimezone(local_tz)
+        ge_l = gap_end.astimezone(local_tz)
+        day = gs_l.date()
+        while day <= ge_l.date():
+            core_start = datetime(day.year, day.month, day.day, SLEEP_CORE_START_HOUR, 0, tzinfo=local_tz)
+            core_end = datetime(day.year, day.month, day.day, SLEEP_CORE_END_HOUR, 0, tzinfo=local_tz)
+            if gs_l < core_end and ge_l > core_start:
+                night = day - timedelta(days=1)
+                if night not in nights or gap_sec > nights[night][0]:
+                    nights[night] = (gap_sec, gap_start, gap_end)
+            day += timedelta(days=1)
+
+    sleep_candidates = [
+        (gap_sec, night, gs, ge)
+        for night, (gap_sec, gs, ge) in nights.items()
+        if gap_sec >= MIN_SLEEP_GAP_MINUTES * 60
+    ]
+    shortest_sleep = None
+    if sleep_candidates:
+        gap_sec, night, gs, ge = min(sleep_candidates, key=lambda x: (x[0], x[1]))
+        gs_l = gs.astimezone(local_tz)
+        ge_l = ge.astimezone(local_tz)
+        shortest_sleep = {
+            "night_of": night.isoformat(),
+            "quiet_from": gs_l.strftime("%H:%M"),
+            "quiet_from_date": gs_l.date().isoformat(),
+            "resumed_at": ge_l.strftime("%H:%M"),
+            "resumed_date": ge_l.date().isoformat(),
+            "minutes": round(gap_sec / 60.0, 1),
+        }
+
+    nights_4am: set[date] = set()
+    for a, b in merged:
+        a_l = a.astimezone(local_tz)
+        b_l = b.astimezone(local_tz)
+        day = a_l.date()
+        while day <= b_l.date():
+            four = datetime(day.year, day.month, day.day, 4, 0, tzinfo=local_tz)
+            if a_l <= four <= b_l:
+                nights_4am.add(day)
+            day += timedelta(days=1)
+
+    peak_local = peak_at.astimezone(local_tz) if peak_at else None
+    return {
+        "agent_hours": round(agent_sec / 3600.0, 1),
+        "wall_clock_hours": round(wall_sec / 3600.0, 1),
+        "parallelism_ratio": round(agent_sec / wall_sec, 2) if wall_sec > 0 else None,
+        "peak_concurrency": (
+            {
+                "agents": peak,
+                "date": peak_local.date().isoformat(),
+                "time_label": peak_local.strftime("%H:%M"),
+            }
+            if peak_local
+            else None
+        ),
+        "longest_continuous": {
+            "minutes": round((longest[1] - longest[0]).total_seconds() / 60.0, 1),
+            "date": longest_local.date().isoformat(),
+            "start_label": longest_local.strftime("%H:%M"),
+            "harness": longest[2],
+        },
+        "shortest_sleep": shortest_sleep,
+        "nights_active_at_4am": len(nights_4am),
+    }
+
+
+def _clamp01(x: float) -> float:
+    return max(0.0, min(1.0, x))
+
+
+def _compute_agent_power(
+    *,
+    tokens_total: int | None,
+    sessions: int,
+    active_days: int,
+    longest_streak: int,
+    peak_concurrency: int,
+    parallelism_ratio: float | None,
+    harness_count: int,
+    model_family_count: int,
+) -> dict[str, Any]:
+    """Deterministic, comparable 0-100 score across five 0-20 axes (log-scaled where volumes explode)."""
+    volume = _clamp01((math.log10(tokens_total) - 6.0) / 5.0) if tokens_total else 0.0  # 1M -> 0, 100B -> 1
+    intensity = _clamp01(math.log10(sessions) / 4.0) if sessions > 0 else 0.0  # 10k sessions -> 1
+    consistency = 0.5 * _clamp01(active_days / 250.0) + 0.5 * _clamp01(longest_streak / 60.0)
+    orchestration = 0.6 * _clamp01((peak_concurrency - 1) / 9.0) + 0.4 * _clamp01(((parallelism_ratio or 1.0) - 1.0) / 2.0)
+    breadth = 0.5 * _clamp01(harness_count / 8.0) + 0.5 * _clamp01(model_family_count / 12.0)
+    axes = {
+        "volume": round(volume * 20, 1),
+        "intensity": round(intensity * 20, 1),
+        "consistency": round(consistency * 20, 1),
+        "orchestration": round(orchestration * 20, 1),
+        "breadth": round(breadth * 20, 1),
+    }
+    score = int(round(sum(axes.values())))
+    rarity = next(label for threshold, label in RARITY_TIERS if score >= threshold)
+    return {
+        "score": score,
+        "max": 100,
+        "rarity": rarity,
+        "axes": axes,
+        "formula": (
+            "5 axes x 20: volume=log10(tokens) 1M..100B; intensity=log10(sessions) 1..10k; "
+            "consistency=active_days/250 + streak/60; orchestration=peak concurrent agents 1..10 + "
+            "parallelism 1..3x; breadth=harnesses/8 + model families/12. Rarity N<40<=R<55<=SR<70<=SSR<85<=UR."
+        ),
+    }
+
+
+def _creative_seed(*, period_start: str | None, sessions: int, tokens_total: int | None) -> dict[str, int]:
+    """Stable per-user dice roll so different users land on different visual worlds."""
+    raw = f"{period_start}|{sessions}|{tokens_total}".encode("utf-8")
+    h = int(hashlib.sha256(raw).hexdigest()[:12], 16)
+    return {
+        "motif": h % CREATIVE_MOTIF_COUNT + 1,
+        "alt_motif": (h // CREATIVE_MOTIF_COUNT) % CREATIVE_MOTIF_COUNT + 1,
+        "transition": (h // (CREATIVE_MOTIF_COUNT**2)) % CREATIVE_TRANSITION_COUNT + 1,
+        "hue": (h // (CREATIVE_MOTIF_COUNT**2 * CREATIVE_TRANSITION_COUNT)) % 360,
+    }
+
+
 def build_stats(
     all_sessions: list[SessionRecord],
     sources_discovered: list[dict[str, Any]],
@@ -4276,6 +4543,9 @@ def build_stats(
 
     harness_aggs: dict[str, dict[str, Any]] = {}
     model_aggs: dict[str, dict[str, Any]] = {}
+    model_case_map: dict[str, str] = {}
+    family_aggs: dict[str, dict[str, Any]] = {}
+    monthly_family: dict[str, Counter[str]] = defaultdict(Counter)
     monthly_harness: dict[str, Counter[str]] = defaultdict(Counter)
     monthly_model: dict[str, Counter[str]] = defaultdict(Counter)
     tool_counts: Counter[str] = Counter()
@@ -4425,9 +4695,13 @@ def build_stats(
             ha["has_usd"] = True
         monthly_harness[m_str][s.harness] += 1
 
-        # Models aggregation
-        session_models = set(s.model_tokens.keys()) | set(s.model_turns.keys())
-        for mname in session_models:
+        # Models aggregation (raw spellings merged case-insensitively so keys never collide)
+        session_model_keys: dict[str, list[str]] = {}
+        for raw_m in sorted(set(s.model_tokens.keys()) | set(s.model_turns.keys())):
+            key = model_case_map.setdefault(raw_m.lower(), raw_m)
+            session_model_keys.setdefault(key, []).append(raw_m)
+        session_families: set[str] = set()
+        for mname, raw_names in session_model_keys.items():
             monthly_model[m_str][mname] += 1
             hm = ha["models"][mname]
             hm["sessions"] += 1
@@ -4445,17 +4719,29 @@ def build_stats(
                 },
             )
             ma["sessions"] += 1
-            if mname in s.model_turns and s.model_turns[mname] > 0:
-                ma["turns"] += s.model_turns[mname]
-                ma["has_turns"] = True
-            if mname in s.model_tokens:
-                mt = s.model_tokens[mname]
-                hm["tokens"].merge(mt)
-                ma["tokens"].merge(mt)
-                musd = estimate_usage_usd(mname, mt)
-                if musd is not None:
-                    ma["usd"] += musd
-                    ma["has_usd"] = True
+            fam = canonical_model_family(mname)
+            fa = family_aggs.setdefault(
+                fam,
+                {"family": fam, "provider": infer_provider(fam) or infer_provider(mname), "sessions": 0, "tokens": TokenUsage(), "variants": Counter()},
+            )
+            fa["variants"][mname] += 1
+            if fam not in session_families:
+                session_families.add(fam)
+                fa["sessions"] += 1
+                monthly_family[m_str][fam] += 1
+            for raw_m in raw_names:
+                if raw_m in s.model_turns and s.model_turns[raw_m] > 0:
+                    ma["turns"] += s.model_turns[raw_m]
+                    ma["has_turns"] = True
+                if raw_m in s.model_tokens:
+                    mt = s.model_tokens[raw_m]
+                    hm["tokens"].merge(mt)
+                    ma["tokens"].merge(mt)
+                    fa["tokens"].merge(mt)
+                    musd = estimate_usage_usd(raw_m, mt)
+                    if musd is not None:
+                        ma["usd"] += musd
+                        ma["has_usd"] = True
 
         # Tools & projects
         tool_counts.update(s.tools)
@@ -4720,6 +5006,103 @@ def build_stats(
 
     total_turns_val = (total_user_turns + total_assistant_turns) if sessions_with_turns > 0 else None
 
+    family_token_sum = sum(fa["tokens"].total for fa in family_aggs.values() if fa["tokens"].has_usage)
+    family_breakdown = [
+        {
+            "family": fa["family"],
+            "provider": fa["provider"],
+            "sessions": fa["sessions"],
+            "share_sessions_pct": round((fa["sessions"] / total_sess_cnt) * 100.0, 1) if total_sess_cnt else 0.0,
+            "tokens_total": fa["tokens"].total if fa["tokens"].has_usage else None,
+            "share_tokens_pct": (
+                round((fa["tokens"].total / family_token_sum) * 100.0, 1)
+                if fa["tokens"].has_usage and family_token_sum
+                else None
+            ),
+            "variants": [name for name, _ in fa["variants"].most_common(8)],
+        }
+        for fa in sorted(
+            family_aggs.values(),
+            key=lambda x: (-(x["tokens"].total if x["tokens"].has_usage else 0), -x["sessions"], x["family"]),
+        )
+    ]
+
+    activity = _analyze_activity_timeline(matched, local_tz)
+    streaks = _compute_streaks(sorted_dates, target_year=target_year, today=today_local)
+    tokens_total_val = total_tokens.total if sessions_with_usage > 0 else None
+    peak_conc = (activity["peak_concurrency"] or {}).get("agents") or 0
+    top_harness = harness_breakdown[0] if harness_breakdown else None
+    top_family = family_breakdown[0] if family_breakdown else None
+
+    caveats: list[str] = []
+    if est_usd_global is not None and (est_usd_cov or 0) < 100:
+        caveats.append(
+            f"estimated_api_usd only prices {est_usd_cov}% of sessions with token usage; present it as a lower bound ('at least')."
+        )
+    if activity["parallelism_ratio"] and activity["parallelism_ratio"] > 1.2:
+        caveats.append(
+            "agent_hours sums parallel sessions; use wall_clock_hours for 'time you spent' claims and agent_hours for 'work your agents did'."
+        )
+    caveats.append(
+        "fun_outliers.latest_night_session and earliest_morning_session are usually on different dates; "
+        "only temporal.activity.shortest_sleep describes a single real night."
+    )
+
+    headline = {
+        "year": target_year,
+        "sessions": total_sess_cnt,
+        "active_days": len(sorted_dates),
+        "tokens_total": tokens_total_val,
+        "agent_hours": activity["agent_hours"],
+        "wall_clock_hours": activity["wall_clock_hours"],
+        "parallelism_ratio": activity["parallelism_ratio"],
+        "peak_concurrent_agents": activity["peak_concurrency"],
+        "longest_streak_days": streaks["longest_days"],
+        "peak_day": {"date": peak_day["date"], "sessions": peak_day["sessions"]} if peak_day else None,
+        "latest_night": {"time_label": latest_night[1], "date": latest_night[2]} if latest_night else None,
+        "shortest_sleep": activity["shortest_sleep"],
+        "nights_active_at_4am": activity["nights_active_at_4am"],
+        "longest_continuous_minutes": (activity["longest_continuous"] or {}).get("minutes"),
+        "harnesses_used": len(harness_breakdown),
+        "top_harness": (
+            {"name": top_harness["display_name"], "share_sessions_pct": top_harness["share_sessions_pct"]}
+            if top_harness
+            else None
+        ),
+        "model_families_used": len(family_breakdown),
+        "top_model_family": (
+            {
+                "family": top_family["family"],
+                "share_tokens_pct": top_family["share_tokens_pct"],
+                "share_sessions_pct": top_family["share_sessions_pct"],
+            }
+            if top_family
+            else None
+        ),
+        "estimated_api_usd": (
+            {
+                "value": est_usd_global,
+                "coverage_pct": est_usd_cov,
+                "is_lower_bound": (est_usd_cov or 0) < 100,
+            }
+            if est_usd_global is not None
+            else None
+        ),
+        "agent_power": _compute_agent_power(
+            tokens_total=tokens_total_val,
+            sessions=total_sess_cnt,
+            active_days=len(sorted_dates),
+            longest_streak=streaks["longest_days"],
+            peak_concurrency=peak_conc,
+            parallelism_ratio=activity["parallelism_ratio"],
+            harness_count=len(harness_breakdown),
+            model_family_count=len(family_breakdown),
+        ),
+        "creative_seed": _creative_seed(
+            period_start=period_start, sessions=total_sess_cnt, tokens_total=tokens_total_val
+        ),
+        "caveats": caveats,
+    }
     return {
         "meta": {
             "schema_version": SCHEMA_VERSION,
@@ -4745,6 +5128,7 @@ def build_stats(
                 "offline_mode": offline,
             },
         },
+        "headline": headline,
         "totals": {
             "sessions": total_sess_cnt,
             "turns": total_turns_val,
@@ -4752,6 +5136,8 @@ def build_stats(
             "assistant_turns": total_assistant_turns if sessions_with_turns > 0 else None,
             "active_days": len(sorted_dates),
             "total_duration_minutes": round(total_duration, 1) if sessions_with_duration > 0 else None,
+            "agent_hours": activity["agent_hours"],
+            "wall_clock_hours": activity["wall_clock_hours"],
             "tokens": {
                 **_tokens_dict(total_tokens),
                 "sessions_with_usage": sessions_with_usage,
@@ -4765,7 +5151,8 @@ def build_stats(
             "daily_heatmap": daily_out,
             "weekday": weekday_out,
             "hourly_24h": hourly_out,
-            "streaks": _compute_streaks(sorted_dates, target_year=target_year, today=today_local),
+            "streaks": streaks,
+            "activity": activity,
             "peak_day": peak_day,
             "latest_night_hour": (
                 {
@@ -4801,6 +5188,11 @@ def build_stats(
             "monthly_evolution": [
                 {"month": m, "by_model": dict(sorted(c.items()))}
                 for m, c in sorted(monthly_model.items())
+            ],
+            "family_breakdown": family_breakdown,
+            "family_monthly_evolution": [
+                {"month": m, "by_family": dict(sorted(c.items()))}
+                for m, c in sorted(monthly_family.items())
             ],
         },
         "tools": {
@@ -4974,20 +5366,27 @@ def collect_all(
     )
 
 
+def resolve_auto_year(today: date) -> int:
+    """Year-in-review season: Jan-Feb still recaps the previous year, otherwise the current one."""
+    return today.year - 1 if today.month <= 2 else today.year
+
+
 def _parse_year_arg(raw: str) -> int | None:
     if raw.strip().lower() == "all":
         return None
+    if raw.strip().lower() == "auto":
+        return resolve_auto_year(datetime.now().astimezone().date())
     try:
         year = int(raw)
     except ValueError as exc:
-        raise argparse.ArgumentTypeError(f"Invalid --year value '{raw}': expected YYYY or 'all'") from exc
+        raise argparse.ArgumentTypeError(f"Invalid --year value '{raw}': expected YYYY, 'auto', or 'all'") from exc
     if year < 2020 or year > 2100:
         raise argparse.ArgumentTypeError(f"Year out of supported range: {year}")
     return year
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    default_year = datetime.now().astimezone().year
+    default_year = resolve_auto_year(datetime.now().astimezone().date())
     parser = argparse.ArgumentParser(
         prog="collect.py",
         description="Collect local coding-agent session metadata (zero chat content) into stats.json.",
@@ -4996,7 +5395,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--year",
         type=_parse_year_arg,
         default=default_year,
-        help=f"Target calendar year in local time, or 'all' (default: {default_year})",
+        help=(
+            "Target calendar year in local time, 'auto' (previous year during Jan-Feb, else current), "
+            f"or 'all' (default: auto -> {default_year})"
+        ),
     )
     parser.add_argument(
         "--output",

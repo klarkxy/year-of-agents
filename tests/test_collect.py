@@ -568,7 +568,7 @@ class CollectTests(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertTrue(out_fp.is_file())
         parsed = json.loads(out_fp.read_text(encoding="utf-8"))
-        self.assertEqual(parsed["meta"]["schema_version"], "1.0")
+        self.assertEqual(parsed["meta"]["schema_version"], "1.1")
         self.assertEqual(parsed["meta"]["coverage"]["year"], 2026)
         self.assertTrue(parsed["meta"]["privacy_guarantees"]["offline_mode"])
         self.assertEqual(parsed["projects"]["public_repos"], [])
@@ -1546,6 +1546,179 @@ class CollectTests(unittest.TestCase):
         self.assertIsNotNone(cli_data["prompt_insights"])
         self.assertEqual(cli_data["session_highlights"], [])
         self.assertIsNone(cli_data["projects"]["local_projects"])
+
+    def test_canonical_model_family_merges_router_variants(self) -> None:
+        cases = {
+            "klarkxy/kimi-k3.1-pro": "kimi-k3.1-pro",
+            "kimi-code-cn~k3.1-pro": "kimi-k3.1-pro",
+            "auto~kimi-k3": "kimi-k3",
+            "group/auto-kimi-k3": "kimi-k3",
+            "MiniMax-M3.1-Flash-Preview": "minimax-m3.1-flash",
+            "minimax-code/MiniMax-M3.1-Flash": "minimax-m3.1-flash",
+            "auto/minimax-m3.1-flash": "minimax-m3.1-flash",
+            "claude-opus-4-6-20260101": "claude-opus-4.6",
+            "klarkxy~claude-opus-5-5": "claude-opus-5.5",
+            "claude-3-5-sonnet-20241022": "claude-3.5-sonnet",
+            "klarkxy/deepseek-v4-1-flash": "deepseek-v4.1-flash",
+            "opus": "claude-opus",
+            "kiro-claude-opus-5.5": "claude-opus-5.5",
+            "gpt-5-mini": "gpt-5-mini",
+            "grok-4.7-build": "grok-4.7-build",
+            "klarkxy/swe-2": "swe-2",
+        }
+        for raw, expected in cases.items():
+            self.assertEqual(collect.canonical_model_family(raw), expected, msg=raw)
+
+    def test_resolve_auto_year_recaps_previous_year_in_jan_feb(self) -> None:
+        from datetime import date
+
+        self.assertEqual(collect.resolve_auto_year(date(2027, 1, 10)), 2026)
+        self.assertEqual(collect.resolve_auto_year(date(2027, 2, 28)), 2026)
+        self.assertEqual(collect.resolve_auto_year(date(2027, 3, 1)), 2027)
+        self.assertEqual(collect.resolve_auto_year(date(2026, 12, 16)), 2026)
+
+    @staticmethod
+    def _timed_session(harness: str, key: str, start: datetime, minutes: int, step: int = 10) -> "collect.SessionRecord":
+        from datetime import timedelta
+
+        s = collect.SessionRecord(harness=harness, session_key=key)
+        for m in range(0, minutes + 1, step):
+            s.record_ts(start + timedelta(minutes=m))
+        return s
+
+    def test_activity_timeline_concurrency_wall_clock_and_real_sleep(self) -> None:
+        utc = timezone.utc
+        sessions = [
+            self._timed_session("claude_code", "a", datetime(2026, 3, 1, 22, 0, tzinfo=utc), 60),
+            self._timed_session("codex", "b", datetime(2026, 3, 1, 22, 30, tzinfo=utc), 60),
+            self._timed_session("codex", "c", datetime(2026, 3, 2, 3, 10, tzinfo=utc), 30),
+            self._timed_session("codex", "d", datetime(2026, 3, 2, 7, 0, tzinfo=utc), 30),
+            self._timed_session("cursor", "e", datetime(2026, 3, 5, 3, 30, tzinfo=utc), 60),
+        ]
+        act = collect._analyze_activity_timeline(sessions, utc)
+        self.assertEqual(act["agent_hours"], 4.0)
+        self.assertEqual(act["wall_clock_hours"], 3.5)
+        self.assertEqual(act["parallelism_ratio"], 1.14)
+        self.assertEqual(act["peak_concurrency"], {"agents": 2, "date": "2026-03-01", "time_label": "22:30"})
+        self.assertEqual(act["longest_continuous"]["minutes"], 60.0)
+        # Night of 03-01: longest gap overlapping 02:00-06:00 is 23:30 -> 03:10 (220 min), one real night
+        self.assertEqual(
+            act["shortest_sleep"],
+            {
+                "night_of": "2026-03-01",
+                "quiet_from": "23:30",
+                "quiet_from_date": "2026-03-01",
+                "resumed_at": "03:10",
+                "resumed_date": "2026-03-02",
+                "minutes": 220.0,
+            },
+        )
+        self.assertEqual(act["nights_active_at_4am"], 1)
+
+    def test_build_stats_headline_families_and_case_merge(self) -> None:
+        utc = timezone.utc
+        s1 = self._timed_session("minimax", "s1", datetime(2026, 6, 1, 10, 0, tzinfo=utc), 30)
+        s1.add_usage("MiniMax-M3", inp=100, out=10)
+        s1.add_usage("minimax-m3", inp=50, out=5)
+        s2 = self._timed_session("dsh", "s2", datetime(2026, 6, 2, 10, 0, tzinfo=utc), 30)
+        s2.add_usage("minimax/MiniMax-M3", inp=1000, out=100)
+        s3 = self._timed_session("dsh", "s3", datetime(2026, 6, 3, 10, 0, tzinfo=utc), 30)
+        s3.add_usage("claude-sonnet-4-5-20250929", inp=10, out=1)
+
+        stats = collect.build_stats(
+            [s1, s2, s3],
+            [],
+            target_year=2026,
+            platform_name="windows",
+            local_tz=utc,
+            now_utc=datetime(2026, 12, 15, 12, 0, tzinfo=utc),
+            offline=True,
+            projects_mode="none",
+        )
+        self.assertEqual(list(stats.keys())[:2], ["meta", "headline"])
+        raw_models = [m["model"] for m in stats["models"]["breakdown"]]
+        self.assertEqual(len({m.lower() for m in raw_models}), len(raw_models))
+        merged = next(m for m in stats["models"]["breakdown"] if m["model"].lower() == "minimax-m3")
+        self.assertEqual(merged["sessions"], 1)
+        self.assertEqual(merged["tokens"]["total"], 165)
+
+        fams = {f["family"]: f for f in stats["models"]["family_breakdown"]}
+        self.assertEqual(set(fams), {"minimax-m3", "claude-sonnet-4.5"})
+        self.assertEqual(fams["minimax-m3"]["sessions"], 2)
+        self.assertEqual(fams["minimax-m3"]["tokens_total"], 1265)
+        self.assertEqual(stats["models"]["family_breakdown"][0]["family"], "minimax-m3")
+
+        hl = stats["headline"]
+        self.assertEqual(hl["sessions"], 3)
+        self.assertEqual(hl["top_model_family"]["family"], "minimax-m3")
+        self.assertEqual(hl["model_families_used"], 2)
+        self.assertEqual(hl["harnesses_used"], 2)
+        self.assertEqual(hl["wall_clock_hours"], 1.5)
+        self.assertEqual(stats["totals"]["agent_hours"], 1.5)
+        power = hl["agent_power"]
+        self.assertTrue(0 <= power["score"] <= 100)
+        self.assertIn(power["rarity"], {"N", "R", "SR", "SSR", "UR"})
+        self.assertEqual(set(power["axes"]), {"volume", "intensity", "consistency", "orchestration", "breadth"})
+        seed = hl["creative_seed"]
+        self.assertTrue(1 <= seed["motif"] <= 36 and 1 <= seed["alt_motif"] <= 36)
+        self.assertTrue(1 <= seed["transition"] <= 7 and 0 <= seed["hue"] < 360)
+        # Deterministic for the same input
+        again = collect.build_stats(
+            [s1, s2, s3], [], target_year=2026, platform_name="windows", local_tz=utc,
+            now_utc=datetime(2026, 12, 15, 12, 0, tzinfo=utc), offline=True, projects_mode="none",
+        )
+        self.assertEqual(again["headline"]["creative_seed"], seed)
+        # Partial pricing coverage -> lower-bound caveat
+        usd = hl["estimated_api_usd"]
+        self.assertIsNotNone(usd)
+        self.assertTrue(usd["is_lower_bound"])
+        self.assertTrue(any("lower bound" in c for c in hl["caveats"]))
+
+    def test_agent_power_extremes(self) -> None:
+        low = collect._compute_agent_power(
+            tokens_total=None, sessions=1, active_days=1, longest_streak=1,
+            peak_concurrency=1, parallelism_ratio=1.0, harness_count=1, model_family_count=1,
+        )
+        self.assertEqual(low["rarity"], "N")
+        high = collect._compute_agent_power(
+            tokens_total=10**12, sessions=50000, active_days=365, longest_streak=365,
+            peak_concurrency=50, parallelism_ratio=5.0, harness_count=20, model_family_count=40,
+        )
+        self.assertEqual(high["score"], 100)
+        self.assertEqual(high["rarity"], "UR")
+
+    def test_devin_large_db_counts_only_indexed_messages(self) -> None:
+        db_path = self.appdata / "devin" / "cli" / "sessions.db"
+        db_path.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(str(db_path))
+        conn.execute(
+            "CREATE TABLE sessions (id TEXT PRIMARY KEY, working_directory TEXT, model TEXT, "
+            "created_at INTEGER, last_activity_at INTEGER)"
+        )
+        conn.execute(
+            "CREATE TABLE message_nodes (row_id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT, "
+            "node_id INTEGER, chat_message TEXT, created_at INTEGER)"
+        )
+        conn.execute("CREATE TABLE message_search_docsize (id INTEGER PRIMARY KEY, sz BLOB)")
+        t_ms = int(datetime(2026, 10, 1, 9, 0, tzinfo=timezone.utc).timestamp() * 1000)
+        conn.execute("INSERT INTO sessions VALUES ('dv-1', '/w/x', 'swe-2', ?, ?)", (t_ms, t_ms + 600000))
+        conn.execute("INSERT INTO sessions VALUES ('dv-2', '/w/y', 'swe-2', ?, ?)", (t_ms, t_ms + 600000))
+        for i in range(10):  # 10 raw nodes: user, assistant, and 8 tool call/result rows
+            conn.execute(
+                "INSERT INTO message_nodes (session_id, node_id, chat_message, created_at) VALUES ('dv-1', ?, '{}', ?)",
+                (i, t_ms + i),
+            )
+        conn.execute("INSERT INTO message_nodes (session_id, node_id, chat_message, created_at) VALUES ('dv-2', 0, '{}', ?)", (t_ms,))
+        conn.execute("INSERT INTO message_search_docsize VALUES (1, x'00'), (2, x'00'), (3, x'00')")
+        conn.commit()
+        conn.close()
+
+        with mock.patch.object(collect, "DEVIN_LARGE_DB_BYTES", 0):
+            stats = self._run(year=2026, sources=["devin"])
+        self.assertEqual(stats["totals"]["sessions"], 2)
+        # Only 3 indexed text messages count; dv-2 has no indexed rows -> honest null, not inflated
+        self.assertEqual(stats["totals"]["turns"], 3)
+        self.assertEqual(stats["fun_outliers"]["single_session_max_turns"]["turns"], 3)
 
 
 if __name__ == "__main__":

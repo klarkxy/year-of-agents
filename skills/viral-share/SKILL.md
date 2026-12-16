@@ -22,7 +22,9 @@ Build a cohesive, in-theme **Share Hub** on the finale card supporting all four 
 
 ---
 
-## 2. Text & Platform Share Links (Zero Writer's Block)
+## 2. Text & Platform Share Pack (PC-Realistic, Zero Writer's Block)
+
+On desktop PCs, never fake broken native app URL schemes (WeChat, Moments, Jike, and Xiaohongshu cannot be launched from a local HTML file). Use **1-click clipboard copy** with clear `"Copied — paste into WeChat / Moments / Jike / Xiaohongshu"` toast feedback, and use web `intent/tweet` only for X / Twitter (which works directly in any desktop browser).
 
 Auto-detect a live web URL via `location.protocol.startsWith('http') ? location.href : ''` (never embed a `file://` path! Optionally let the user paste a published URL into a tiny input that updates all copy live). Offer crisp 1-click buttons:
 

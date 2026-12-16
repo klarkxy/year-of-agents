@@ -11,14 +11,16 @@ Copy and paste one sentence into **any** coding agent (Claude Code, Codex, Curso
 ### English
 
 ```text
-Read https://github.com/klarkxy/year-of-agents (SKILL.md), confirm my data privacy scope first, then collect my local AI coding data and build me a theatrical, share-worthy Year-in-Review slide deck in your boldest style.
+Read https://github.com/klarkxy/year-of-agents (SKILL.md), confirm my data privacy scope first, then collect my local AI coding data and build me a stunning, fun Year-in-Review slide deck with your wildest creativity.
 ```
 
 ### 中文
 
 ```text
-读一下 https://github.com/klarkxy/year-of-agents 的 SKILL.md，先确认我的数据隐私范围，再采集我本机的 AI 编程年度数据，用你最炸裂的创意给我做一个浮夸又好玩的年度回顾翻页网页！
+读一下 https://github.com/klarkxy/year-of-agents 的 SKILL.md，先确认我的数据隐私范围，再采集我本机的 AI 编程年度数据，用你最炸裂的创意给我做一个惊艳又好玩的年度回顾翻页网页！
 ```
+
+**Want a specific look?** Append it to the prompt — `风格：水墨` / `style: 90s arcade` / `像一张演唱会门票`. Otherwise the agent asks once (Showpiece, Refined cinematic, Playful retro, Cute & cozy, or your own words) and defaults to a dice-rolled showpiece.
 
 ## What You Get
 
@@ -83,7 +85,7 @@ year-of-agents/
 
 ## Privacy Guarantees & Opt-In Data Scope
 
-Before collecting anything, the root [`SKILL.md`](SKILL.md) asks **3 quick scope questions** (skipping automatically if you already specified your preferences or run headless):
+Before collecting anything, the root [`SKILL.md`](SKILL.md) asks **3 quick scope questions plus an optional vibe pick** (skipping automatically if you already specified your preferences or run headless):
 
 - **Data depth (`--scope`):** defaults to `metadata` (zero prompts or chat content). Opt in to `prompts` for scrubbed aggregate prompt-habit stats (zero raw sentences) or `deep` for monthly secret/code/path-redacted short topic snippets — always scrubbed inside `collect.py` before anything reaches LLM context.
 - **Project visibility (`--projects`):** defaults to `public-github` (fail-closed unauthenticated check exposes verified public GitHub OSS repos only; private/local folders stay anonymous counts). Opt in to `none --offline` (zero network, all anonymous) or `all` (sanitized leaf folder basenames only, parent paths still stripped).

@@ -60,7 +60,16 @@ Colliding 2–3 real fields makes screenshot moments. Skip any pairing whose inp
 
 ## 4. Motif Roulette — 36 Distinct Visual Worlds
 
-**Pick by dice, not by habit.** Agents left alone keep choosing the same three worlds, and a feed full of identical decks kills the share. Use `headline.creative_seed.motif` (1–36) as your world and `creative_seed.transition` (1–7) from §3; if it clashes with the user's stated taste, use `alt_motif`; an explicit user request always wins. `creative_seed.hue` (0–359) can anchor the palette. Commit **100%** to the world's textures, motion, typography, and attitude (fusing in a second world is fine):
+**Vibe first, dice second.** Agents left alone keep choosing the same three worlds, and a feed full of identical decks kills the share. Resolve the world in this order:
+
+1. **The user's own words** (vibe E, or a style in their message) always win — build that world even if it is not on this list.
+2. **Vibe B/C/D** — pick from that vibe's shortlist below, using `creative_seed.motif` to choose within it (`list[(motif - 1) % len(list)]`).
+   - **Refined cinematic:** 3, 6, 15, 16, 26, 29, 33, 36
+   - **Playful retro:** 1, 2, 13, 14, 21, 22, 24, 25, 28
+   - **Cute & cozy:** 4, 5, 8, 9, 23, 30, 31, 32
+3. **Vibe A / default** — world = `creative_seed.motif` (1–36); use `alt_motif` if it clashes with anything the user said.
+
+Transition = `creative_seed.transition` (1–7) from §3 unless the world clearly calls for another. `creative_seed.hue` (0–359) can anchor the palette. Commit **100%** to the world's textures, motion, typography, and attitude (fusing in a second world is fine):
 
 ### Print, Paper & Editorial
 1. **Thermal Convenience-Store Receipt** — long serrated paper strip, hourly barcode, itemized totals, loud red ink stamp.

@@ -13,7 +13,7 @@ This repo does the deterministic part — **consent, multi-harness collection, p
 - Repo: `https://github.com/klarkxy/year-of-agents`
 - Raw base: `https://raw.githubusercontent.com/klarkxy/year-of-agents/main`
 
-## 0. Confirm Data Scope (One Compact Turn)
+## 0. Confirm Scope & Vibe (One Compact Turn)
 
 Ask once, in a single turn (use your native multiple-choice UI if available):
 
@@ -28,8 +28,16 @@ Ask once, in a single turn (use your native multiple-choice UI if available):
 3. **Generator credit (this run's Harness + Model + Reasoning Effort)**
    - **A. Show it (default):** a small `Built with <Harness> · <Model> (<Effort>)` badge on the finale/poster. Only fields you genuinely know — omit unknown ones, never guess.
    - **B. Hide it.**
+4. **Vibe (the deck's overall style)**
+   - **A. Surprise me — Showpiece (default):** theatrical and over-the-top, visual world rolled by `creative_seed`.
+   - **B. Refined cinematic:** keynote / film-title elegance — restrained palette, huge type, slow confident motion.
+   - **C. Playful retro:** games, arcade, old OS, zines — cheeky and toy-like.
+   - **D. Cute & cozy:** soft colors, rounded shapes, warm jokes, gentle bounce.
+   - **E. In your own words:** anything ("赛博朋克", "水墨风", "像一张演唱会门票", "Wes Anderson") — it overrides the dice.
 
-**Non-blocking:** if the user already stated preferences, or you run headless, skip the question and use their choices or the defaults (`--scope metadata --projects public-github`, credit shown if known).
+   If the user's message already describes a style (e.g. a trailing `风格：…` / `style: …`), use it and don't ask.
+
+**Non-blocking:** if the user already stated preferences, or you run headless, skip the question and use their choices or the defaults (`--scope metadata --projects public-github`, credit shown if known, Showpiece vibe).
 
 ## 1. Collect
 
@@ -84,7 +92,18 @@ Output: **one self-contained offline HTML file** (inline CSS/JS, no CDN, no netw
 
 **Extras (only after must-haves work):** Reel Mode, second poster ratio, per-platform text packs, `G` grid overview, sound toggle, physics/WebGL toys, corner data/privacy modal.
 
-Go theatrical: commit to one visual world, big kinetic type, bold palette shifts, affectionate roasts. Spectacle comes from a committed idea, not from piling on every effect.
+Whatever the vibe, the energy is maximal: this is a celebration, not a report. Commit to one visual world (see `creative-craft` §4 for how vibe and `creative_seed` pick it), one punchline per card, affectionate roasts.
+
+### Taste bar: loud *and* beautiful
+
+"浮夸" fails when it turns into clutter. Over-the-top is the goal; noise is not:
+
+- **One hero per card.** One giant number or line dominates; everything else is visibly secondary. If two things shout, cut one.
+- **Type does the heavy lifting.** At most 2 typefaces (system or inline only), a dramatic size jump between hero and body, tight letter-spacing on giant numerals, `font-variant-numeric: tabular-nums` for counters.
+- **Restrained palette per card**, bold shift *between* cards: 1 dominant + 1 accent + neutrals; body text contrast ≥ 4.5:1.
+- **Motion with intent.** Entrances stagger along the reading order and settle in ~0.4–0.9s with eased/spring curves; one signature transition used consistently; ambient loops stay subtle behind text. Respect `prefers-reduced-motion`.
+- **Texture over gimmicks.** Grain, foil, paper, glow, scanlines — whatever the world calls for — beats stacking unrelated effects.
+- **Empty space is drama.** Generous margins make the hero number feel huge; never fill a card edge to edge with stats.
 
 ## 4. Verify Before Delivering
 

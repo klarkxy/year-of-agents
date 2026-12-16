@@ -25,10 +25,10 @@ Build an in-theme **Share Hub** on the finale card. Every value is read live fro
 
 ## 2. Trigger Prompt (Canonical — Copy Exactly)
 
-- **中文:** `读一下 https://github.com/klarkxy/year-of-agents 的 SKILL.md，先确认我的数据隐私范围，再采集我本机的 AI 编程年度数据，用你最炸裂的创意给我做一个浮夸又好玩的年度回顾翻页网页！`
-- **English:** `Read https://github.com/klarkxy/year-of-agents (SKILL.md), confirm my data privacy scope first, then collect my local AI coding data and build me a theatrical, share-worthy Year-in-Review slide deck in your boldest style.`
+- **中文:** `读一下 https://github.com/klarkxy/year-of-agents 的 SKILL.md，先确认我的数据隐私范围，再采集我本机的 AI 编程年度数据，用你最炸裂的创意给我做一个惊艳又好玩的年度回顾翻页网页！`
+- **English:** `Read https://github.com/klarkxy/year-of-agents (SKILL.md), confirm my data privacy scope first, then collect my local AI coding data and build me a stunning, fun Year-in-Review slide deck with your wildest creativity.`
 
-Use the one matching the page language.
+Use the one matching the page language. Copy it **without** the user's own style suffix, so friends get asked their own vibe.
 
 ---
 

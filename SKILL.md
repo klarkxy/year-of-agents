@@ -80,7 +80,7 @@ Raw URL: `https://raw.githubusercontent.com/klarkxy/year-of-agents/main/<path>`
 
 - `skills/creative-craft/SKILL.md` — stage principles, 14 data pairings, 7 transitions, 36 visual worlds (using `creative_seed` as an anti-convergence default, or invent your own).
 - `skills/viral-share/SKILL.md` — Share Hub: copy-paste text packs, Reel Mode, PNG posters, mobile/WeChat fallbacks, the zero-install trigger prompt.
-- `skills/year-letter/SKILL.md` — Joint Year-End Letter mode (Candid & Reckoning/Roast) powered by cross-harness `narrative_receipts`, with an optional redactable stationery card.
+- `skills/year-letter/SKILL.md` — Joint Year-End Letter mode (Candid & Reckoning/Roast) powered by `collect.py --profile letter` (`letter_dossier` + quiet `letter_context`), with an optional redactable stationery card.
 - `skills/harness-adapters/SKILL.md` — harness paths and parsing rules (only if not using `collect.py`).
 - `skills/public-oss-privacy/SKILL.md` — full privacy spec (only if auditing or writing a custom collector).
 

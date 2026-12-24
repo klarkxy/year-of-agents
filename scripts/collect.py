@@ -237,20 +237,14 @@ def safe_error_label(exc: Exception) -> str:
 # ---------------------------------------------------------------------------
 
 _SYSTEM_TAG_BLOCKS_RE = re.compile(
-    r"<(?:system-reminder|system-message|system_message|environment_context|user_instructions|"
+    r"<(?P<tag>system-reminder|system-message|system_message|environment_context|user_instructions|"
     r"permissions\s+instructions|INSTRUCTIONS|app-context|agent-context|environment_details|"
     r"local-command-stdout|local-command-stderr|local-command-caveat|command-message|"
     r"command-name|command-args|command-output|task-notification|user-prompt-submit-hook|"
     r"ide_opened_file|ide_selection|attached_files|user_info|ADDITIONAL_METADATA|"
     r"USER_SETTINGS_CHANGE|EXTREMELY_IMPORTANT|context_metadata|workspace_context|"
-    r"skill_content|tool_output|memories|timestamp|background-task-finished)\b[^>]*>[\s\S]*?"
-    r"</(?:system-reminder|system-message|system_message|environment_context|user_instructions|"
-    r"permissions\s+instructions|INSTRUCTIONS|app-context|agent-context|environment_details|"
-    r"local-command-stdout|local-command-stderr|local-command-caveat|command-message|"
-    r"command-name|command-args|command-output|task-notification|user-prompt-submit-hook|"
-    r"ide_opened_file|ide_selection|attached_files|user_info|ADDITIONAL_METADATA|"
-    r"USER_SETTINGS_CHANGE|EXTREMELY_IMPORTANT|context_metadata|workspace_context|"
-    r"skill_content|tool_output|memories|timestamp|background-task-finished)>",
+    r"skill_content|tool_output|memories|timestamp|background-task-finished)\b"
+    r"(?:[^>]|(?<=/)>)*?(?<!/)>[\s\S]*?</(?P=tag)\s*>",
     flags=re.IGNORECASE,
 )
 _TASK_TAG_RE = re.compile(
@@ -368,7 +362,8 @@ _AUTOMATED_PROMPT_PREFIX_RE = re.compile(
     r"^(?:"
     r"\[(?:system\s+crontask|crontask|cron|runaway\s+guard|request\s+interrupted|"
     r"interleaved|message|background|agent|time\s+sampled|checkpoint|auto[- ]?compact|"
-    r"heartbeat|subagent|hook|system|agy-fast|image)\b|"
+    r"heartbeat|subagent|hook|system|agy-fast)\b|"
+    r"\[image(?:\s+#?\d+)?\]\s*$|"
     r"(?:time\s+sampled|background\s+(?:task|job|process|command|shell)|"
     r"local\s+background\s+tasks\s+have\s+finished|"
     r"task\s+id\s+\"|tool\s+execution\s+was|sessionstart\b|检查点|定时任务|系统提醒)\b|"
@@ -377,16 +372,14 @@ _AUTOMATED_PROMPT_PREFIX_RE = re.compile(
     r"msg\s*[:#]|"
     r"pr\s*#\d+\s+当前\s*head\b|"
     r"parent\s+(?:full\s+run|tray|build|session|thread)\b|"
-    r"reply\s+with\b|"
     r"(?:用户刚明确|用户已授权|主线程已让|托管源码已经按|更新：\s*#\d+|恢复流程重新请求批准|再明确仓库合入边界)|"
-    r"briefly\s+(?:summarize|report|describe|list|inform)\b|"
-    r"the\s+(?:working\s+directory|approval\s+(?:policy|mode|setting)|following\s+is)\b|"
+    r"briefly\s+inform\s+the\s+user\s+about\s+the\s+task\s+result\b|"
+    r"the\s+(?:working\s+directory|approval\s+(?:policy|mode|setting))\b|"
     r"#\s*agents\.md\b|agents\.md\s+instructions\b|"
     r"the\s+team\s+instructions\s+for\s+this\s+conversation\b|"
     r"this\s+session\s+is\s+being\s+continued\s+from\s+a\s+previous\s+conversation\b|"
-    r"you\s+are\s+(?:working\s+in\s+the\s+repo|a\s+helpful|an\s+expert|acting\s+as\s+a\s+subagent|"
-    r"running\s+in|an\s+autonomous)\b|"
-    r"your\s+(?:task|mission)\s+is\s+to\b|"
+    r"you\s+are\s+(?:working\s+in\s+the\s+repo|acting\s+as\s+a\s+subagent|"
+    r"an\s+autonomous)\b|"
     r"base\s+directory\s+for\s+this\s+skill:|"
     r"launching\s+skill:|"
     r"continue\s+(?:from\s+where\s+you\s+left\s+off|if\s+you\s+have\s+next\s+steps)\b|"
@@ -407,12 +400,11 @@ _AUTOMATED_PROMPT_MARKER_RE = re.compile(
     r"Summary of previous conversation:|"
     r"Local background tasks have finished in this conversation|"
     r"Use task_output with each task_id|"
-    r"\bsent a message:\s|"
+    r"^agent\s+\S+\s+sent a message:\s|"
     r"\bbackground\s+job\s+\S+\s+(?:finished|completed|failed)\b|"
     r"\bsubagent\b.{0,40}\b(?:closing|finishing|further\s+work)\b|"
     r"当前\s*head\s+[0-9a-f]{7,}|"
     r"由\s*Host\s*提交|"
-    r"主线程(?:在|已让|#\d+)|"
     r"^Implement\s+.{8,140}\bScope:\s"
     r")",
     flags=re.IGNORECASE,
@@ -421,20 +413,20 @@ _AUTOMATED_PROMPT_MARKER_RE = re.compile(
 # Exclude explicit NSFW / extreme gore snippets from sampled highlights & letter excerpts
 # so private or graphic creative-writing prompts never ambush the user or break model safety filters.
 _UNSAFE_EXCERPT_RE = re.compile(
-    r"(?:R18G|r18g|秀色|强奸|轮奸|奸杀|虐杀|肢解|烹尸|屠宰嘉年华|性交|做爱|"
-    r"\b(?:rape|guro|snuff|necrophilia|dismember(?:ment)?|cannibal(?:ism)?)\b)",
+    r"(?:R18G|r18g|秀色(?:小说|题材|R18|猎奇|烹饪)|强奸|轮奸|奸杀|虐杀(?:烹饪|分尸)|肢解|烹尸|屠宰嘉年华|性交|做爱|"
+    r"\b(?:rape|guro|snuff\s+film|necrophilia|dismember(?:ment)?|cannibal(?:ism)?)\b)",
     flags=re.IGNORECASE,
 )
 
 
 _RAW_SUBAGENT_SESSION_RE = re.compile(
-    r"(?:parentSessionId:\s*\S+|resultDelivery:\s*runtime-managed)",
+    r"<agent-context\b[^>]*>[\s\S]*?(?:parentSessionId:\s*\S+|resultDelivery:\s*runtime-managed)[\s\S]*?</agent-context>|"
+    r"resultDelivery:\s*runtime-managed",
     flags=re.IGNORECASE,
 )
 
 _RAW_AUTOMATED_TURN_RE = re.compile(
-    r"(?:<background-task-finished\b|<task-notification\b|<SYSTEM_MESSAGE\b|<system-message\b|"
-    r"^\s*\[dot\s+notice\]|^\s*#\s*Work\s+order\b)",
+    r"(?:^\s*\[dot\s+notice\]|^\s*#\s*Work\s+order\b)",
     flags=re.IGNORECASE,
 )
 
@@ -544,6 +536,8 @@ def _is_trivial_prompt(scrubbed: str) -> bool:
         return True
     if _TRIVIAL_ACK_RE.match(s):
         return True
+    if _PUSHBACK_SIGNAL_RE.search(s) or _GLIMPSE_SIGNAL_RE.search(s):
+        return len(s) < 3
     if _CJK_CHAR_RE.search(s):
         return len(s) < 6
     return len(s) < 12
@@ -586,13 +580,13 @@ def _conversational_human_score(text: str) -> float:
 
 
 def strip_code_and_system_blocks(text: str) -> str:
-    """Strip harness XML blocks, fenced code blocks, and long inline code spans."""
+    """Strip fenced code blocks, harness XML blocks, and long inline code spans."""
     if not text:
         return ""
-    cleaned = _SYSTEM_TAG_BLOCKS_RE.sub(" ", text)
-    cleaned = _TASK_TAG_RE.sub(" ", cleaned)
-    cleaned = _FENCED_CODE_BACKTICK_RE.sub(" ", cleaned)
+    cleaned = _FENCED_CODE_BACKTICK_RE.sub(" ", text)
     cleaned = _FENCED_CODE_TILDE_RE.sub(" ", cleaned)
+    cleaned = _SYSTEM_TAG_BLOCKS_RE.sub(" ", cleaned)
+    cleaned = _TASK_TAG_RE.sub(" ", cleaned)
     cleaned = _LONG_INLINE_CODE_DOUBLE_RE.sub(" ", cleaned)
     cleaned = _LONG_INLINE_CODE_RE.sub(" ", cleaned)
     return cleaned
@@ -1541,7 +1535,11 @@ def collect_claude_code(ctx: AdapterContext) -> AdapterResult:
                 continue
             for fp in jsonl_files:
                 files_scanned += 1
-                is_subagent_file = "subagents" in fp.parts
+                try:
+                    rel_parts = fp.relative_to(proj_dir).parts
+                except ValueError:
+                    rel_parts = fp.parts
+                is_subagent_file = "subagents" in rel_parts
                 fallback_sid = fp.parent.parent.name if is_subagent_file else fp.stem
                 for obj in iter_jsonl(fp):
                     if obj.get("isApiErrorMessage") is True:
@@ -1572,7 +1570,6 @@ def collect_claude_code(ctx: AdapterContext) -> AdapterResult:
                                 and not is_subagent_file
                                 and not obj.get("isMeta")
                                 and not obj.get("isCompactSummary")
-                                and not obj.get("agentId")
                             ):
                                 msg = obj.get("message")
                                 if isinstance(msg, dict):
@@ -1679,8 +1676,11 @@ def collect_codex(ctx: AdapterContext) -> AdapterResult:
                         sess.session_key = sid.strip()
                     src_meta = payload.get("source")
                     originator = str(payload.get("originator") or "").strip().lower()
+                    is_subagent_dict = isinstance(src_meta, dict) and any(
+                        k in src_meta for k in ("subagent", "sub_agent", "cron", "automation")
+                    )
                     if (
-                        isinstance(src_meta, dict)
+                        is_subagent_dict
                         or (isinstance(src_meta, str) and src_meta.strip().lower() in ("exec", "subagent", "cron", "automation"))
                         or bool(payload.get("parent_thread_id"))
                         or originator in ("codex_exec", "subagent")
@@ -2572,7 +2572,11 @@ def collect_cursor(ctx: AdapterContext) -> AdapterResult:
 
     for fp in transcripts:
         files_scanned += 1
-        is_subagent_fp = "subagents" in fp.parts
+        try:
+            rel_parts = fp.relative_to(dot_cursor / "projects").parts
+        except ValueError:
+            rel_parts = fp.parts
+        is_subagent_fp = "subagents" in rel_parts
         sid = fp.stem if fp.stem != "transcript" else fp.parent.name
         proj_hash = ctx.hasher.hash(fp.parent.parent.parent.name)
         sess = sessions_map.setdefault(
@@ -3110,6 +3114,8 @@ def collect_minimax(ctx: AdapterContext) -> AdapterResult:
                         if sid in sessions_by_key or (mapped and mapped in sessions_by_key):
                             continue
                         sess = SessionRecord(harness="minimax", session_key=sid)
+                        if sid in v2_automated_sids or (mapped and mapped in v2_automated_sids):
+                            sess.mark_automated_session()
                         sess.record_ts(parse_timestamp(rec.get("created_at")))
                         sess.record_ts(parse_timestamp(rec.get("updated_at")))
                         ws = rec.get("workspace_dir")
@@ -3617,13 +3623,17 @@ def collect_dsh(ctx: AdapterContext) -> AdapterResult:
                             seen_user_ids.add(uid)
                         sess.add_turn("user")
                         if ctx.scope != "metadata" and not sess.is_automated_session:
+                            has_src = "source" in data and data.get("source") is not None
                             src = data.get("source")
                             is_human_source = True
-                            if isinstance(src, dict):
-                                kind = str(src.get("kind") or "").strip().lower()
-                                rpc_id = str(src.get("rpcId") or "").strip().lower()
-                                if (kind and kind != "user") or rpc_id.startswith("req-run-"):
+                            if has_src:
+                                if not isinstance(src, dict):
                                     is_human_source = False
+                                else:
+                                    kind = str(src.get("kind") or "").strip().lower()
+                                    rpc_id = str(src.get("rpcId") or "").strip().lower()
+                                    if kind != "user" or rpc_id.startswith("req-run-"):
+                                        is_human_source = False
                             if is_human_source:
                                 sess.add_user_prompt(data.get("content") or data.get("text"), scope=ctx.scope)
                         continue
@@ -4464,7 +4474,7 @@ def _compute_prompt_insights(prompts: list[str]) -> dict[str, Any]:
         else:
             latin_prompts += 1
 
-        if len(p) <= LONG_PASTE_CHARS:
+        if len(p) <= LONG_PASTE_CHARS and not _is_unsafe_excerpt(p):
             term_counts.update(_tokenize_terms(p))
             opener = _extract_opener(p)
             if opener:
@@ -4654,12 +4664,12 @@ def _build_letter_dossier(
         proj = disclosed_project_fn(s)
 
         human_turns: list[tuple[int, str]] = []
-        for idx, p in enumerate(s.user_prompts):
+        for p in s.user_prompts:
             if _is_automated_user_prompt(p):
                 automated_filtered += 1
                 continue
+            human_turns.append((len(human_turns), p))
             human_prompts_total += 1
-            human_turns.append((idx, p))
 
         if not human_turns:
             continue
@@ -4818,7 +4828,12 @@ def _build_letter_dossier(
     term_counts: Counter[str] = Counter()
     for p in clean_human_texts:
         op = _extract_opener(p)
-        if op and op not in _LETTER_NOISE_CJK_TERMS and op not in _LETTER_NOISE_LATIN_TERMS:
+        if (
+            op
+            and op not in _LETTER_NOISE_CJK_TERMS
+            and op not in _LETTER_NOISE_LATIN_TERMS
+            and not any(op.startswith(t) for t in _LETTER_NOISE_CJK_TERMS)
+        ):
             opener_counts[op] += 1
         for tok in _tokenize_terms(p):
             if tok not in _LETTER_NOISE_CJK_TERMS and tok not in _LETTER_NOISE_LATIN_TERMS:
@@ -5447,6 +5462,7 @@ def build_stats(
     projects_mode: str = "public-github",
     highlight_chars: int = MAX_SNIPPET_CHARS,
     highlights_per_month: int = HIGHLIGHTS_PER_MONTH,
+    include_letter_dossier: bool = False,
 ) -> dict[str, Any]:
     if scope not in VALID_SCOPES:
         raise ValueError(f"Invalid scope '{scope}': expected one of {VALID_SCOPES}")
@@ -6001,12 +6017,13 @@ def build_stats(
                 return None
             return None
 
-        letter_dossier_out = _build_letter_dossier(
-            human_sessions,
-            local_tz,
-            disclosed_project_fn=_disclosed_project_for_session,
-            snippet_chars=max(highlight_chars, LETTER_SNIPPET_CHARS),
-        )
+        if include_letter_dossier:
+            letter_dossier_out = _build_letter_dossier(
+                human_sessions,
+                local_tz,
+                disclosed_project_fn=_disclosed_project_for_session,
+                snippet_chars=max(highlight_chars, LETTER_SNIPPET_CHARS),
+            )
 
     busiest_hour = max(hourly_out, key=lambda h: (h["sessions"], h["tokens_total"] or 0)) if total_sess_cnt else None
     busiest_weekday = max(weekday_out, key=lambda w: (w["sessions"], w["tokens_total"] or 0)) if total_sess_cnt else None
@@ -6265,7 +6282,7 @@ def build_stats(
         },
         "prompt_insights": prompt_insights_out,
         "session_highlights": session_highlights_out,
-        "letter_dossier": letter_dossier_out,
+        **({"letter_dossier": letter_dossier_out} if include_letter_dossier else {}),
         "narrative_receipts": narrative_receipts,
         "fun_outliers": {
             "earliest_morning_session": (
@@ -6422,6 +6439,7 @@ def collect_all(
         projects_mode=projects_mode,
         highlight_chars=highlight_chars,
         highlights_per_month=highlights_per_month,
+        include_letter_dossier=(profile == "letter"),
     )
     if profile == "letter":
         return _build_letter_profile(stats)

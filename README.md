@@ -26,7 +26,7 @@ Read https://github.com/klarkxy/year-of-agents (SKILL.md), confirm my data priva
 
 Why run this through `year-of-agents` instead of pasting a generic prompt into a web chat? A web chatbot guesses from fuzzy memory, and a single coding agent has no idea what you built, abandoned, or switched to in the other 24 tools on your machine.
 
-Using [`skills/year-letter/SKILL.md`](skills/year-letter/SKILL.md) on top of `scripts/collect.py --profile letter`, **every coding agent on your machine pools a privacy-scrubbed, human-voice dossier** (`letter_dossier`: first contact, mid-session standards & pushbacks, candid human glimpses, multi-turn turning points, and quiet cross-harness shifts — filtering out automated cron/subagent noise and omitting BI audit tables) to write a sincere, literary letter with zero raw code or secrets ever leaving your machine. Delivers as pure prose by default, with an optional offline stationery card featuring a one-click **「机密涂黑 / 发朋友圈版」** redaction toggle.
+Using [`skills/year-letter/SKILL.md`](skills/year-letter/SKILL.md) on top of `scripts/collect.py --profile letter`, **every coding agent on your machine pools a privacy-scrubbed, human-voice reference dossier** (`letter_dossier`: first contact, mid-session standards & pushbacks, candid human glimpses, and multi-turn turning points, paired with a quiet `letter_context` — filtering out automated cron/subagent noise and omitting BI audit tables) to write a sincere, literary letter with zero raw code or secrets ever leaving your machine. Delivers as pure prose by default, with an optional offline stationery card featuring a one-click **「机密涂黑 / 发朋友圈版」** redaction toggle.
 
 ### 真诚联名信（Candid Joint Letter）
 

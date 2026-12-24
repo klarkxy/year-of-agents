@@ -2166,11 +2166,11 @@ class CollectTests(unittest.TestCase):
             ],
         )
 
-        # 1) Full profile: metadata & prompts scopes keep letter_dossier None
+        # 1) Full profile: omits letter_dossier key completely so full schema stays unchanged
         meta_full = self._run(year=2026, sources=["claude_code"], scope="metadata", projects_mode="none")
-        self.assertIsNone(meta_full["letter_dossier"])
+        self.assertNotIn("letter_dossier", meta_full)
         prompts_full = self._run(year=2026, sources=["claude_code"], scope="prompts", projects_mode="none")
-        self.assertIsNone(prompts_full["letter_dossier"])
+        self.assertNotIn("letter_dossier", prompts_full)
         self.assertEqual(prompts_full["prompt_insights"]["prompts_analyzed"], 5)
         # dec-cron is structurally dropped at the session level (resultDelivery: runtime-managed);
         # only mar-story's [runaway guard] remains to be filtered at text level.
@@ -2412,15 +2412,14 @@ class CollectTests(unittest.TestCase):
         ocon.commit()
         ocon.close()
 
-        # 5) Cursor: root transcript vs subagents/ transcript
-        _write_jsonl(
-            self.home / ".cursor" / "projects" / "p1" / "agent-transcripts" / "cur-root" / "transcript.jsonl",
-            [{"role": "user", "content": "这个页面还是太乱了，先做减法"}],
-        )
-        _write_jsonl(
-            self.home / ".cursor" / "projects" / "p1" / "agent-transcripts" / "subagents" / "sub-1.jsonl",
-            [{"role": "user", "content": "CANARY_CURSOR_SUBAGENT"}],
-        )
+        # 5) Cursor: root transcript vs subagents/ transcript (pin mtime into 2026 so test is year-independent)
+        cur_root_fp = self.home / ".cursor" / "projects" / "p1" / "agent-transcripts" / "cur-root" / "transcript.jsonl"
+        cur_sub_fp = self.home / ".cursor" / "projects" / "p1" / "agent-transcripts" / "subagents" / "sub-1.jsonl"
+        _write_jsonl(cur_root_fp, [{"role": "user", "content": "这个页面还是太乱了，先做减法"}])
+        _write_jsonl(cur_sub_fp, [{"role": "user", "content": "CANARY_CURSOR_SUBAGENT"}])
+        fixed_ts = datetime(2026, 8, 15, 10, 0, tzinfo=timezone.utc).timestamp()
+        os.utime(cur_root_fp, (fixed_ts, fixed_ts))
+        os.utime(cur_sub_fp, (fixed_ts, fixed_ts))
 
         # 6) DSH: structural session origin/parentSession/delegationDepth/cordis/e2e + message source.kind
         dsh_root = self.home / ".dsh" / "sessions" / "proj-a"
@@ -2462,12 +2461,22 @@ class CollectTests(unittest.TestCase):
                     scope="deep",
                     projects_mode="none",
                 )
+                letter_stats = collect.collect_all(
+                    target_year=2026,
+                    sources=["codex", "claude_code", "minimax", "opencode", "cursor", "dsh"],
+                    home=self.home,
+                    env=self.env,
+                    offline=True,
+                    scope="deep",
+                    projects_mode="none",
+                    profile="letter",
+                )
 
         # Telemetry still counts all sessions (including subagent/exec/e2e/cordis runs)
         self.assertGreaterEqual(stats["totals"]["sessions"], 13)
         # Prompts & letter_dossier must ONLY contain pure human prompts (6 total across the 6 root sessions)
         self.assertEqual(stats["prompt_insights"]["prompts_analyzed"], 6)
-        dossier_json = json.dumps(stats["letter_dossier"], ensure_ascii=False)
+        dossier_json = json.dumps(letter_stats["letter_dossier"], ensure_ascii=False)
         highlights_json = json.dumps(stats["session_highlights"], ensure_ascii=False)
         combined = dossier_json + highlights_json
         for canary in (

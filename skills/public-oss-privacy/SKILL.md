@@ -19,7 +19,7 @@ Everything emitted into `year-of-agents-stats.json` obeys explicit user consent 
 - **`--scope prompts` (opt-in):**
   - Reads user prompt text strictly in memory inside `collect.py`, passes it through the mandatory scrubber, and emits **aggregate habit stats only** (`prompt_insights`: counts, length stats, language mix, question ratio, scrubbed top terms & short catchphrase openers `<= 12` chars). Zero raw prompt sentences are emitted.
 - **`--scope deep` (opt-in):**
-  - Includes `prompt_insights` plus `session_highlights`: up to 36–48 monthly stratified short topic snippets (`<= 90` chars each), strictly scrubbed of code blocks, secrets, emails, and local paths. Never emits assistant replies or full transcripts.
+  - Includes `prompt_insights` plus `session_highlights`: monthly stratified short topic snippets (default up to 4/month, `<= 90` chars each; configurable via `--highlights-per-month 1..12` and `--highlight-chars 30..240`), strictly scrubbed of code blocks, secrets, emails, and local paths. Never emits assistant replies or full transcripts.
 - **Mandatory Scrubber (always runs for `prompts` and `deep`):**
   - Strips fenced code blocks (`` ```...``` ``) and long inline code.
   - Redacts API keys/tokens (`sk-`, `gho_`, `ghp_`, `github_pat_`, `xox*`, `AIza`, `AKIA`, JWT `eyJ...`, `Bearer ...`, PEM private keys, `api_key/token/secret/password=` assignments, URL `user:pass@`), email addresses, and local absolute paths (`C:\...`, `H:\...`, `/Users/...`, `/home/...`).
@@ -31,9 +31,9 @@ Everything emitted into `year-of-agents-stats.json` obeys explicit user consent 
   1. Walk up from existing local `cwd` directories to read `.git/config` (or worktree `gitdir:` pointers) for `[remote "..."]` URLs only (prefer `origin`, fallback to any `github.com` remote). Never read git commits, diffs, or source files.
   2. Strip embedded credentials and `.git` suffix in memory, ignore all non-`github.com` hosts, and validate slugs strictly against `^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`.
   3. Unless `--offline` is set, verify candidate slugs (top 50 by session count) via **strictly unauthenticated** `HEAD https://github.com/<owner>/<repo>` (6s timeout, up to 2 retries on transient network timeout ONLY, **zero** `Authorization` headers, never reading `GITHUB_TOKEN`, `GH_TOKEN`, or `gh` CLI credentials).
-  4. Emit in `projects.public_repos` **only** on HTTP `200` staying on `https://github.com/<owner>/<repo>` (never `/login` redirect). Optional top-10 unauthenticated `api.github.com` enrichment checks `private is False` with `null` fallback.
+  4. Emit in `projects.public_repos` **only** on HTTP `200` staying on `https://github.com/<owner>/<repo>` (never `/login` redirect), together with in-period aggregate counts and `first_date`/`last_date`. Optional top-10 unauthenticated `api.github.com` enrichment checks `private is False` with `null` fallback.
   5. Everything else (`404`, `403`, `/login`, timeout, deleted dir, non-git dir, non-GitHub host) **fails closed** into per-run salted in-memory hashes (anonymous counts & buckets only).
 - **`--projects none` (or `--offline`):**
   - Zero outbound GitHub requests; `public_repos: []`, `local_projects: null`; all projects stay anonymous counts and distribution buckets.
 - **`--projects all` (opt-in personal edition):**
-  - Emits `projects.local_projects` (top 30 by sessions) using **sanitized leaf directory basenames only** — parent filesystem paths are still stripped, and `meta.privacy_guarantees.private_project_names_omitted` is set to `false` so downstream pages can display a discreet reminder before public sharing.
+  - Emits `projects.local_projects` (top 30 by sessions) using **sanitized leaf directory basenames only** plus in-period counts and `first_date`/`last_date` — parent filesystem paths are still stripped, and `meta.privacy_guarantees.private_project_names_omitted` is set to `false` so downstream pages can display a discreet reminder before public sharing.

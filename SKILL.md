@@ -13,6 +13,8 @@ This repo does the deterministic part — **consent, multi-harness collection, p
 - Repo: `https://github.com/klarkxy/year-of-agents`
 - Raw base: `https://raw.githubusercontent.com/klarkxy/year-of-agents/main`
 
+> **Year-End Letter mode (写给自己的一封信 / 毒舌翻旧账信):** If the user asks for a **letter** about their year (candid reflection or evidence-backed roast — e.g. *"给我写一封信"*, *"好好骂我一顿"*) instead of a slide deck, load `skills/year-letter/SKILL.md` (`https://raw.githubusercontent.com/klarkxy/year-of-agents/main/skills/year-letter/SKILL.md`) and follow it instead of this file's deck workflow.
+
 ## 0. Confirm Scope & Vibe (One Compact Turn)
 
 Ask once, in a single turn (use your native multiple-choice UI if available):
@@ -20,7 +22,7 @@ Ask once, in a single turn (use your native multiple-choice UI if available):
 1. **Data depth (`--scope`)**
    - **A. Metadata only (default, safest to share publicly):** timestamps, sessions, turns, tokens, models, harnesses, tool names. Zero prompt or chat content.
    - **B. + prompt habit stats (`--scope prompts`):** scrubbed aggregate habits (top catchphrases/terms, prompt lengths, language mix, question ratio). Never raw sentences.
-   - **C. + scrubbed topic highlights (`--scope deep`):** B plus monthly secret/code/path-redacted topic snippets (`<= 90` chars).
+   - **C. + scrubbed topic highlights (`--scope deep`):** B plus monthly secret/code/path-redacted topic snippets (default `<= 90` chars, configurable via `--highlight-chars` / `--highlights-per-month`).
 2. **Project visibility (`--projects`)**
    - **A. Verified public GitHub repos only (default):** fail-closed unauthenticated check; private/local folders stay anonymous counts.
    - **B. All anonymous & offline (`--projects none --offline`):** zero network calls, zero project names.
@@ -53,7 +55,7 @@ Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/klarkxy/yea
 python "$env:TEMP\year-of-agents-collect.py" --year auto --scope metadata --projects public-github --output "$env:TEMP\year-of-agents-stats.json" --pretty
 ```
 
-Flags: `--scope metadata|prompts|deep`, `--projects public-github|none|all`, `--year auto|YYYY|all` (`auto` = previous year during Jan–Feb, otherwise current year), `--offline`, `--sources id1,id2`. Large local databases can take a minute or two — let it finish.
+Flags: `--scope metadata|prompts|deep`, `--highlight-chars 30..240`, `--highlights-per-month 1..12`, `--projects public-github|none|all`, `--year auto|YYYY|all` (`auto` = previous year during Jan–Feb, otherwise current year), `--offline`, `--sources id1,id2`. Large local databases can take a minute or two — let it finish.
 
 **Read ONLY the stats JSON.** Never pull raw `.jsonl` / `.json` / `.db` session logs into context.
 
@@ -78,6 +80,7 @@ Raw URL: `https://raw.githubusercontent.com/klarkxy/year-of-agents/main/<path>`
 
 - `skills/creative-craft/SKILL.md` — stage principles, 14 data pairings, 7 transitions, 36 visual worlds (using `creative_seed` as an anti-convergence default, or invent your own).
 - `skills/viral-share/SKILL.md` — Share Hub: copy-paste text packs, Reel Mode, PNG posters, mobile/WeChat fallbacks, the zero-install trigger prompt.
+- `skills/year-letter/SKILL.md` — literary Year-End Letter mode (Candid Reflection & Evidence-Backed Roast), reusing `scripts/collect.py` with an optional redactable stationery card.
 - `skills/harness-adapters/SKILL.md` — harness paths and parsing rules (only if not using `collect.py`).
 - `skills/public-oss-privacy/SKILL.md` — full privacy spec (only if auditing or writing a custom collector).
 

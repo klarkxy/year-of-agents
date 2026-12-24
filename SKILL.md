@@ -13,7 +13,7 @@ This repo does the deterministic part — **consent, multi-harness collection, p
 - Repo: `https://github.com/klarkxy/year-of-agents`
 - Raw base: `https://raw.githubusercontent.com/klarkxy/year-of-agents/main`
 
-> **Year-End Letter mode (写给自己的一封信 / 毒舌翻旧账信):** If the user asks for a **letter** about their year (candid reflection or evidence-backed roast — e.g. *"给我写一封信"*, *"好好骂我一顿"*) instead of a slide deck, load `skills/year-letter/SKILL.md` (`https://raw.githubusercontent.com/klarkxy/year-of-agents/main/skills/year-letter/SKILL.md`) and follow it instead of this file's deck workflow.
+> **Joint Year-End Letter mode (全机 Agent 联名年度信 / 毒舌清算信):** If the user asks for a **letter** about their year (candid reflection or evidence-backed roast — e.g. *"联名写一封年度信"*, *"写一封骂醒我的清算信"*) instead of a slide deck, load `skills/year-letter/SKILL.md` (`https://raw.githubusercontent.com/klarkxy/year-of-agents/main/skills/year-letter/SKILL.md`) and follow it instead of this file's deck workflow.
 
 ## 0. Confirm Scope & Vibe (One Compact Turn)
 
@@ -80,7 +80,7 @@ Raw URL: `https://raw.githubusercontent.com/klarkxy/year-of-agents/main/<path>`
 
 - `skills/creative-craft/SKILL.md` — stage principles, 14 data pairings, 7 transitions, 36 visual worlds (using `creative_seed` as an anti-convergence default, or invent your own).
 - `skills/viral-share/SKILL.md` — Share Hub: copy-paste text packs, Reel Mode, PNG posters, mobile/WeChat fallbacks, the zero-install trigger prompt.
-- `skills/year-letter/SKILL.md` — literary Year-End Letter mode (Candid Reflection & Evidence-Backed Roast), reusing `scripts/collect.py` with an optional redactable stationery card.
+- `skills/year-letter/SKILL.md` — Joint Year-End Letter mode (Candid & Reckoning/Roast) powered by cross-harness `narrative_receipts`, with an optional redactable stationery card.
 - `skills/harness-adapters/SKILL.md` — harness paths and parsing rules (only if not using `collect.py`).
 - `skills/public-oss-privacy/SKILL.md` — full privacy spec (only if auditing or writing a custom collector).
 

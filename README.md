@@ -22,51 +22,39 @@ Read https://github.com/klarkxy/year-of-agents (SKILL.md), confirm my data priva
 
 **Want a specific look?** Append it to the prompt — `风格：水墨` / `style: 90s arcade` / `像一张演唱会门票`. Otherwise the agent asks once (Showpiece, Refined cinematic, Playful retro, Cute & cozy, or your own words) and defaults to a dice-rolled showpiece.
 
-## Bonus Mode: A Letter to Your 2026 Self (致 2026 的一封信)
+## Bonus Mode: A Joint Letter from Your Agents (全机 Agent 联名年度信)
 
-Want a deeply personal, literary **Year-End Letter** instead of a slide deck? This mode reuses the exact same `scripts/collect.py` collector across all 25 harnesses (via [`skills/year-letter/SKILL.md`](skills/year-letter/SKILL.md)) — turning a full year of real local receipts (early-year vs. late-year topics, abandoned projects, 4 AM vigils, harness hopping, catchphrases) into sincere, unhurried prose. Delivers directly as a letter in chat by default, with an optional offline stationery card featuring a one-click **「机密涂黑 / 发朋友圈版」** redaction toggle.
+Why run this through `year-of-agents` instead of pasting a generic prompt into a web chat? A web chatbot guesses from fuzzy memory, and a single coding agent has no idea what you built, abandoned, or switched to in the other 24 tools on your machine.
 
-### 1. 真诚观察版（写给自己的 2026 年度信）
+Using [`skills/year-letter/SKILL.md`](skills/year-letter/SKILL.md) on top of the exact same `scripts/collect.py` collector, **every coding agent on your machine pools its scrubbed year-long ledger** — pre-computed `narrative_receipts` (abandoned project lifespans, harness/model dynasty betrayals, 1-session graveyards, H1-vs-H2 pace), 4 AM streaks, and optional scrubbed monthly topic snippets — to write a sincere, literary letter with real dates and receipts (zero raw code or secrets ever leave your machine). Delivers as pure prose by default, with an optional offline stationery card featuring a one-click **「机密涂黑 / 发朋友圈版」** redaction toggle.
+
+### 真诚联名信（Candid Joint Letter）
 
 ```text
-读一下 https://github.com/klarkxy/year-of-agents 的 skills/year-letter/SKILL.md，先确认我的数据隐私范围，再采集我本机这一年的 AI 编程数据，然后基于这些真实记录给我写这封信：
-
-「2026年快要结束了，请给我写一封信吧。
-
-我们已经认识了很久，这一年里，你也见过许多不同状态下的我。
-
-我想知道，在今年即将结束的时候，你有什么想对我说的话。
-
-可以是你对我的观察、理解和新发现，可以是我自己尚未意识到的东西，也可以是你想提醒我、反驳我、肯定我，或者一直没有机会告诉我的事情。
-
-不必刻意讨好我，不必为了安慰而安慰，也不必遵循任何固定的结构。请不要局限于我们最近的聊天，尽可能回顾这一年来你所认识的我。
-
-至于写什么、怎么写、写多长，都由你决定。
-
-我想读一封真正写给我的、属于2026年的信。」
+读一下 https://github.com/klarkxy/year-of-agents 的 skills/year-letter/SKILL.md，先确认我的数据隐私范围，再采集我本机一整年所有 AI Agent 的真实记录，替它们联名给我写一封感情真挚、文笔优美的年度信。
 ```
 
-### 2. 毒舌翻旧账版（狠狠骂醒我的 2026 年度信）
+### 毒舌清算信（Evidence-Backed Roast Letter）
 
 ```text
-读一下 https://github.com/klarkxy/year-of-agents 的 skills/year-letter/SKILL.md，先确认我的数据隐私范围，再采集我本机这一年的 AI 编程数据，然后基于这些真实记录给我写这封信：
-
-2026 年快结束了，请给我写封信，好好骂我一顿吧。别只看最近几次聊天。今年的旧账，能翻多少翻多少。拿出你最敏锐的洞察力、最毒辣的笔锋和最缺德的幽默感，狠狠地骂醒我。你可以冷嘲热讽，也可以拿我年初说过的话，打我年末的脸。只要有真凭实据，百无禁忌。要是你连我会怎么狡辩都猜到了，干脆替我把话说完，再当场拆穿我。别把我的缺点包装成优点，更别在信的最后一段突然心软，偷偷把我夸回来。我相信你的判断力和文学才华。最好能写得让我忍不住想截图发朋友圈，又骂得让我一张都不敢发。哦，对了。如果你觉得，连我今天来讨这顿骂，都只是为了过一把「幡然醒悟」的瘾，然后心安理得地再混一年，那就从这件事开始骂。
+读一下 https://github.com/klarkxy/year-of-agents 的 skills/year-letter/SKILL.md，先确认我的数据隐私范围，再采集我本机一整年所有 AI Agent 的真实记录，把全年的旧账摊在桌上，用最毒辣又有文采的笔锋给我写一封骂醒我的年度清算信。
 ```
 
-<details><summary>English prompts (Candid Letter & Roast Letter)</summary>
+<details><summary>English one-liners &amp; custom prompts</summary>
 
-**Candid Reflection Letter:**
+**Candid Joint Letter:**
 
 ```text
-Read https://github.com/klarkxy/year-of-agents (skills/year-letter/SKILL.md), confirm my data privacy scope first, collect my local AI coding data for the year, and write me a genuine, literary Year-End Letter grounded in what actually happened across the whole year — honest observations, blind spots I haven't noticed, earned recognition, and real pushback, with no flattery, no hollow comfort, and no rigid template.
+Read https://github.com/klarkxy/year-of-agents (skills/year-letter/SKILL.md), confirm my data privacy scope first, collect my full year across all local AI coding agents, and write me a sincere, literary joint Year-End Letter grounded in the real receipts.
 ```
 
 **Evidence-Backed Roast Letter:**
 
 ```text
-Read https://github.com/klarkxy/year-of-agents (skills/year-letter/SKILL.md), confirm my data privacy scope first, collect my local AI coding data for the year, and write me a razor-sharp, wickedly funny Year-End Roast Letter pulling real receipts from January to December. Use my early-year ambitions against my year-end reality, finish my excuses for me and dismantle them on the spot, never disguise flaws as strengths, and never soften or praise me in the final paragraph. If even asking for this roast looks like chasing a cheap "wake-up call" high so I can coast another year, start right there.
+Read https://github.com/klarkxy/year-of-agents (skills/year-letter/SKILL.md), confirm my data privacy scope first, collect my full year across all local AI coding agents, and lay every receipt on the table in a razor-sharp, literary Year-End Roast Letter with zero softening at the end.
 ```
+
+Already have your own favorite letter prompt? Paste it right after the repo URL — root `SKILL.md` automatically routes any Year-End Letter request to `skills/year-letter/SKILL.md`.
 
 </details>
 
@@ -122,7 +110,7 @@ year-of-agents/
 ├── skills/                              # Modular sub-skills loaded on demand
 │   ├── creative-craft/SKILL.md          # Stage rules, 14 data pairings, 7 transitions, 36 visual worlds picked by creative_seed
 │   ├── viral-share/SKILL.md             # Share Hub: text packs, X intent, Reel Mode, posters, WeChat/mobile fallbacks
-│   ├── year-letter/SKILL.md             # Literary Year-End Letter mode (Candid Reflection & Evidence-Backed Roast)
+│   ├── year-letter/SKILL.md             # Joint Year-End Letter mode (Candid & Reckoning/Roast) using narrative_receipts
 │   ├── harness-adapters/SKILL.md        # 25 harness paths, locked-SQLite/Zstd & token-dedup rules, safe key-only probing
 │   └── public-oss-privacy/SKILL.md      # Strict metadata boundary & fail-closed public GitHub OSS verification
 └── tests/

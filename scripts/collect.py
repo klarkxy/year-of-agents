@@ -4489,6 +4489,204 @@ def _compute_year_signature(
     }
 
 
+ABANDONED_PROJECT_MIN_SESSIONS = 3
+ABANDONED_PROJECT_SILENT_DAYS = 60
+ABANDONED_HARNESS_MIN_SESSIONS = 5
+ABANDONED_HARNESS_SILENT_DAYS = 45
+MAX_NAMED_ABANDONED_PROJECTS = 5
+MAX_NAMED_LONGEST_PROJECTS = 3
+MAX_ABANDONED_HARNESSES = 5
+
+
+def _collapse_monthly_leaders(
+    monthly_counts: Mapping[str, Counter[str]],
+    label_key: str,
+    display_fn: Callable[[str], str] | None = None,
+) -> list[dict[str, Any]]:
+    """Collapse monthly top leaders into contiguous dynasty spans."""
+    dynasties: list[dict[str, Any]] = []
+    for m_str in sorted(monthly_counts):
+        counts = monthly_counts[m_str]
+        if not counts:
+            continue
+        leader, sess_cnt = min(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+        if dynasties and dynasties[-1][label_key] == leader:
+            dynasties[-1]["to_month"] = m_str
+            dynasties[-1]["months"] += 1
+            dynasties[-1]["sessions_in_span"] += sess_cnt
+        else:
+            entry: dict[str, Any] = {label_key: leader}
+            if display_fn is not None:
+                entry["display_name"] = display_fn(leader)
+            entry["from_month"] = m_str
+            entry["to_month"] = m_str
+            entry["months"] = 1
+            entry["sessions_in_span"] = sess_cnt
+            dynasties.append(entry)
+    return dynasties
+
+
+def _build_narrative_receipts(
+    *,
+    target_year: int | None,
+    period_start: str | None,
+    period_end: str | None,
+    sorted_dates: list[date],
+    monthly_out: list[dict[str, Any]],
+    monthly_buckets: Mapping[str, Mapping[str, Any]],
+    monthly_harness: Mapping[str, Counter[str]],
+    monthly_family: Mapping[str, Counter[str]],
+    harness_aggs: Mapping[str, Mapping[str, Any]],
+    project_sessions: Counter[str],
+    project_dates: Mapping[str, set[date]],
+    one_session_graveyard: int,
+    projects_mode: str,
+    public_repos_out: list[dict[str, Any]],
+    local_projects_out: list[dict[str, Any]] | None,
+) -> dict[str, Any]:
+    """Pre-compute cross-harness behavioral receipts for Year-End Letters and narratives."""
+    period_end_date = sorted_dates[-1] if sorted_dates else None
+
+    h1_sessions: int | None = None
+    h2_sessions: int | None = None
+    if target_year is not None:
+        h1_sessions = sum(
+            int(b["sessions"]) for m_str, b in monthly_buckets.items() if int(m_str.split("-")[1]) <= 6
+        )
+        h2_sessions = sum(
+            int(b["sessions"]) for m_str, b in monthly_buckets.items() if int(m_str.split("-")[1]) >= 7
+        )
+
+    busiest_month = None
+    quietest_active_month = None
+    if monthly_out:
+        bm = max(monthly_out, key=lambda m: (m["sessions"], m["active_days"], m["month"]))
+        busiest_month = {"month": bm["month"], "sessions": bm["sessions"], "active_days": bm["active_days"]}
+    if len(monthly_out) >= 2:
+        qm = min(monthly_out, key=lambda m: (m["sessions"], m["active_days"], m["month"]))
+        quietest_active_month = {"month": qm["month"], "sessions": qm["sessions"], "active_days": qm["active_days"]}
+
+    harness_display_map = {h: str(ha["display_name"]) for h, ha in harness_aggs.items()}
+    harness_dynasties = _collapse_monthly_leaders(
+        monthly_harness,
+        "harness",
+        display_fn=lambda h: harness_display_map.get(h, h),
+    )
+    model_dynasties = _collapse_monthly_leaders(monthly_family, "family")
+
+    abandoned_harnesses: list[dict[str, Any]] = []
+    if period_end_date is not None:
+        for h_id, ha in harness_aggs.items():
+            dates = ha.get("dates")
+            if not dates or ha["sessions"] < ABANDONED_HARNESS_MIN_SESSIONS:
+                continue
+            last_d = max(dates)
+            silent_days = (period_end_date - last_d).days
+            if silent_days >= ABANDONED_HARNESS_SILENT_DAYS:
+                abandoned_harnesses.append(
+                    {
+                        "harness": h_id,
+                        "display_name": ha["display_name"],
+                        "sessions": ha["sessions"],
+                        "first_date": min(dates).isoformat(),
+                        "last_date": last_d.isoformat(),
+                        "silent_days_before_period_end": silent_days,
+                    }
+                )
+        abandoned_harnesses.sort(key=lambda x: (-x["sessions"], x["last_date"], x["harness"]))
+        abandoned_harnesses = abandoned_harnesses[:MAX_ABANDONED_HARNESSES]
+
+    abandoned_project_count = 0
+    longest_span_days: int | None = None
+    for phash, dates in project_dates.items():
+        if not dates:
+            continue
+        first_d = min(dates)
+        last_d = max(dates)
+        span = (last_d - first_d).days + 1
+        if longest_span_days is None or span > longest_span_days:
+            longest_span_days = span
+        if (
+            period_end_date is not None
+            and project_sessions.get(phash, 0) >= ABANDONED_PROJECT_MIN_SESSIONS
+            and (period_end_date - last_d).days >= ABANDONED_PROJECT_SILENT_DAYS
+        ):
+            abandoned_project_count += 1
+
+    disclosed_pool: list[tuple[str, dict[str, Any]]] = []
+    if projects_mode == "all" and local_projects_out:
+        disclosed_pool = [(p["name"], p) for p in local_projects_out]
+    elif projects_mode == "public-github" and public_repos_out:
+        disclosed_pool = [(r["repo"], r) for r in public_repos_out]
+
+    named_abandoned: list[dict[str, Any]] = []
+    named_longest_running: list[dict[str, Any]] = []
+    for name, item in disclosed_pool:
+        first_iso = item.get("first_date")
+        last_iso = item.get("last_date")
+        if not first_iso or not last_iso:
+            continue
+        first_d = date.fromisoformat(first_iso)
+        last_d = date.fromisoformat(last_iso)
+        span = (last_d - first_d).days + 1
+        if (
+            period_end_date is not None
+            and item["sessions"] >= ABANDONED_PROJECT_MIN_SESSIONS
+            and (period_end_date - last_d).days >= ABANDONED_PROJECT_SILENT_DAYS
+        ):
+            named_abandoned.append(
+                {
+                    "name": name,
+                    "sessions": item["sessions"],
+                    "active_days": item["active_days"],
+                    "first_date": first_iso,
+                    "last_date": last_iso,
+                    "silent_days_before_period_end": (period_end_date - last_d).days,
+                }
+            )
+        if item["active_days"] >= 2:
+            named_longest_running.append(
+                {
+                    "name": name,
+                    "sessions": item["sessions"],
+                    "active_days": item["active_days"],
+                    "first_date": first_iso,
+                    "last_date": last_iso,
+                    "span_days": span,
+                }
+            )
+
+    named_abandoned.sort(key=lambda x: (-x["sessions"], x["last_date"], x["name"]))
+    named_longest_running.sort(key=lambda x: (-x["span_days"], -x["sessions"], x["name"]))
+
+    return {
+        "period_span": {
+            "first_active_date": period_start,
+            "last_active_date": period_end,
+            "h1_sessions": h1_sessions,
+            "h2_sessions": h2_sessions,
+            "busiest_month": busiest_month,
+            "quietest_active_month": quietest_active_month,
+        },
+        "harness_shifts": {
+            "dynasties": harness_dynasties,
+            "dynasty_changes": max(0, len(harness_dynasties) - 1),
+            "abandoned_harnesses": abandoned_harnesses,
+        },
+        "model_shifts": {
+            "dynasties": model_dynasties,
+            "dynasty_changes": max(0, len(model_dynasties) - 1),
+        },
+        "project_lifecycles": {
+            "one_session_graveyard": one_session_graveyard,
+            "abandoned_count": abandoned_project_count,
+            "longest_running_span_days": longest_span_days,
+            "named_abandoned": named_abandoned[:MAX_NAMED_ABANDONED_PROJECTS],
+            "named_longest_running": named_longest_running[:MAX_NAMED_LONGEST_PROJECTS],
+        },
+    }
+
+
 def _creative_seed(*, period_start: str | None, sessions: int, tokens_total: int | None) -> dict[str, int]:
     """Stable per-user dice roll so different users land on different visual worlds."""
     raw = f"{period_start}|{sessions}|{tokens_total}".encode("utf-8")
@@ -4592,6 +4790,7 @@ def build_stats(
     monthly_model: dict[str, Counter[str]] = defaultdict(Counter)
     tool_counts: Counter[str] = Counter()
     project_sessions: Counter[str] = Counter()
+    project_dates: dict[str, set[date]] = defaultdict(set)
     sessions_with_project = 0
 
     # Outliers & marathons
@@ -4790,6 +4989,7 @@ def build_stats(
         if s.project_hash:
             sessions_with_project += 1
             project_sessions[s.project_hash] += 1
+            project_dates[s.project_hash].add(d_obj)
         if s.candidate_repo:
             v_info = verified_public_repos.get(s.candidate_repo.lower())
             if v_info is not None:
@@ -5122,6 +5322,24 @@ def build_stats(
             "use p95_chars for 'longest prompt' jokes, or joke about pasting."
         )
 
+    narrative_receipts = _build_narrative_receipts(
+        target_year=target_year,
+        period_start=period_start,
+        period_end=period_end,
+        sorted_dates=sorted_dates,
+        monthly_out=monthly_out,
+        monthly_buckets=monthly_buckets,
+        monthly_harness=monthly_harness,
+        monthly_family=monthly_family,
+        harness_aggs=harness_aggs,
+        project_sessions=project_sessions,
+        project_dates=project_dates,
+        one_session_graveyard=buckets["1_session"],
+        projects_mode=projects_mode,
+        public_repos_out=public_repos_out,
+        local_projects_out=local_projects_out,
+    )
+
     headline = {
         "year": target_year,
         "sessions": total_sess_cnt,
@@ -5291,6 +5509,7 @@ def build_stats(
         },
         "prompt_insights": prompt_insights_out,
         "session_highlights": session_highlights_out,
+        "narrative_receipts": narrative_receipts,
         "fun_outliers": {
             "earliest_morning_session": (
                 {"time_label": earliest_morning[1], "date": earliest_morning[2], "harness": earliest_morning[3]}

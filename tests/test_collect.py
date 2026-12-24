@@ -1816,6 +1816,53 @@ class CollectTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 collect.parse_args(["--highlights-per-month", "0"])
 
+        # Eager API validation even when scope != deep
+        with self.assertRaises(ValueError):
+            collect.collect_all(
+                target_year=2026,
+                sources=["claude_code"],
+                home=self.home,
+                env=self.env,
+                scope="metadata",
+                highlight_chars=5,
+            )
+        with self.assertRaises(ValueError):
+            collect.collect_all(
+                target_year=2026,
+                sources=["claude_code"],
+                home=self.home,
+                env=self.env,
+                scope="prompts",
+                highlights_per_month=0,
+            )
+
+        # Default 90-char English word-boundary backtrack stays at index 40 (backwards-compatible)
+        boundary_prompt = "Refactor the payment module and check ok " + ("x" * 60)
+        self.assertEqual(boundary_prompt[:87].rfind(" "), 40)
+        boundary_sess = collect.SessionRecord(
+            harness="claude_code",
+            session_key="b-1",
+            started_at=datetime(2026, 4, 1, 10, 0, tzinfo=timezone.utc),
+            user_prompts=[boundary_prompt],
+        )
+        b_highlights = collect._build_session_highlights([boundary_sess], timezone.utc)
+        self.assertEqual(b_highlights[0]["topic_snippet"], "Refactor the payment module and check ok...")
+
+        # Multi-year --year all with small highlights_per_month still covers every month including latest year
+        multi_sessions = [
+            collect.SessionRecord(
+                harness="claude_code",
+                session_key=f"m-{yr}-{mo}",
+                started_at=datetime(yr, mo, 5, 10, 0, tzinfo=timezone.utc),
+                user_prompts=[f"Work in {yr}-{mo:02d}"],
+            )
+            for yr, months in ((2025, range(1, 13)), (2026, range(1, 6)))
+            for mo in months
+        ]
+        m_highlights = collect._build_session_highlights(multi_sessions, timezone.utc, highlights_per_month=1)
+        self.assertEqual(len(m_highlights), 17)
+        self.assertIn("2026-05", {h["month"] for h in m_highlights})
+
 
 if __name__ == "__main__":
     unittest.main()

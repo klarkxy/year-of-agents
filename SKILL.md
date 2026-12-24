@@ -22,7 +22,7 @@ Ask once, in a single turn (use your native multiple-choice UI if available):
 1. **Data depth (`--scope`)**
    - **A. Metadata only (default, safest to share publicly):** timestamps, sessions, turns, tokens, models, harnesses, tool names. Zero prompt or chat content.
    - **B. + prompt habit stats (`--scope prompts`):** scrubbed aggregate habits (top catchphrases/terms, prompt lengths, language mix, question ratio). Never raw sentences.
-   - **C. + scrubbed topic highlights (`--scope deep`):** B plus monthly secret/code/path-redacted topic snippets (`<= 90` chars).
+   - **C. + scrubbed topic highlights (`--scope deep`):** B plus monthly secret/code/path-redacted topic snippets (default `<= 90` chars, configurable via `--highlight-chars` / `--highlights-per-month`).
 2. **Project visibility (`--projects`)**
    - **A. Verified public GitHub repos only (default):** fail-closed unauthenticated check; private/local folders stay anonymous counts.
    - **B. All anonymous & offline (`--projects none --offline`):** zero network calls, zero project names.
@@ -55,7 +55,7 @@ Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/klarkxy/yea
 python "$env:TEMP\year-of-agents-collect.py" --year auto --scope metadata --projects public-github --output "$env:TEMP\year-of-agents-stats.json" --pretty
 ```
 
-Flags: `--scope metadata|prompts|deep`, `--projects public-github|none|all`, `--year auto|YYYY|all` (`auto` = previous year during Jan–Feb, otherwise current year), `--offline`, `--sources id1,id2`. Large local databases can take a minute or two — let it finish.
+Flags: `--scope metadata|prompts|deep`, `--highlight-chars 30..240`, `--highlights-per-month 1..12`, `--projects public-github|none|all`, `--year auto|YYYY|all` (`auto` = previous year during Jan–Feb, otherwise current year), `--offline`, `--sources id1,id2`. Large local databases can take a minute or two — let it finish.
 
 **Read ONLY the stats JSON.** Never pull raw `.jsonl` / `.json` / `.db` session logs into context.
 

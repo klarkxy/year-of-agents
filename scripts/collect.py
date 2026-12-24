@@ -4151,6 +4151,17 @@ def _compute_prompt_insights(prompts: list[str]) -> dict[str, Any]:
     }
 
 
+def _validate_highlight_options(highlight_chars: int, highlights_per_month: int) -> None:
+    if not (MIN_SNIPPET_CHARS <= highlight_chars <= MAX_SNIPPET_CHARS_LIMIT):
+        raise ValueError(
+            f"highlight_chars must be between {MIN_SNIPPET_CHARS} and {MAX_SNIPPET_CHARS_LIMIT}"
+        )
+    if not (MIN_HIGHLIGHTS_PER_MONTH <= highlights_per_month <= MAX_HIGHLIGHTS_PER_MONTH_LIMIT):
+        raise ValueError(
+            f"highlights_per_month must be between {MIN_HIGHLIGHTS_PER_MONTH} and {MAX_HIGHLIGHTS_PER_MONTH_LIMIT}"
+        )
+
+
 def _build_session_highlights(
     matched: list[SessionRecord],
     local_tz: tzinfo,
@@ -4159,15 +4170,7 @@ def _build_session_highlights(
     highlights_per_month: int = HIGHLIGHTS_PER_MONTH,
 ) -> list[dict[str, Any]]:
     """Build monthly stratified samples of scrubbed topic snippets."""
-    if not (MIN_SNIPPET_CHARS <= max_snippet_chars <= MAX_SNIPPET_CHARS_LIMIT):
-        raise ValueError(
-            f"max_snippet_chars must be between {MIN_SNIPPET_CHARS} and {MAX_SNIPPET_CHARS_LIMIT}"
-        )
-    if not (MIN_HIGHLIGHTS_PER_MONTH <= highlights_per_month <= MAX_HIGHLIGHTS_PER_MONTH_LIMIT):
-        raise ValueError(
-            f"highlights_per_month must be between {MIN_HIGHLIGHTS_PER_MONTH} and {MAX_HIGHLIGHTS_PER_MONTH_LIMIT}"
-        )
-    max_highlights = highlights_per_month * 12
+    _validate_highlight_options(max_snippet_chars, highlights_per_month)
     by_month: dict[str, list[tuple[tuple[int, int, str, str, str], dict[str, Any]]]] = defaultdict(list)
 
     for s in matched:
@@ -4184,7 +4187,7 @@ def _build_session_highlights(
             cut = snip[: max_snippet_chars - 3].rstrip()
             if " " in cut and not _CJK_CHAR_RE.search(cut[-4:]):
                 sp = cut.rfind(" ")
-                if sp >= max(20, max_snippet_chars // 2):
+                if sp >= max(12, (max_snippet_chars * 4) // 9):
                     cut = cut[:sp].rstrip()
             snip = f"{cut}..."
 
@@ -4212,14 +4215,16 @@ def _build_session_highlights(
         items.sort(key=lambda x: x[0])
         per_month_selected[m_str] = [entry for _, entry in items[:highlights_per_month]]
 
+    max_highlights = max(highlights_per_month * 12, len(per_month_selected))
     selected: list[dict[str, Any]] = []
     total_available = sum(len(v) for v in per_month_selected.values())
     if total_available <= max_highlights:
         for m_str in sorted(per_month_selected):
             selected.extend(per_month_selected[m_str])
     else:
+        # Round-robin newest-first so every month gets >=1 entry and recent months keep extra slots.
         for idx in range(highlights_per_month):
-            for m_str in sorted(per_month_selected):
+            for m_str in sorted(per_month_selected, reverse=True):
                 if idx < len(per_month_selected[m_str]):
                     selected.append(per_month_selected[m_str][idx])
                     if len(selected) >= max_highlights:
@@ -4515,6 +4520,7 @@ def build_stats(
         raise ValueError(f"Invalid scope '{scope}': expected one of {VALID_SCOPES}")
     if projects_mode not in VALID_PROJECTS_MODES:
         raise ValueError(f"Invalid projects_mode '{projects_mode}': expected one of {VALID_PROJECTS_MODES}")
+    _validate_highlight_options(highlight_chars, highlights_per_month)
     now = now_utc or datetime.now(timezone.utc)
     today_local = now.astimezone(local_tz).date()
 
@@ -5367,6 +5373,7 @@ def collect_all(
         raise ValueError(f"Invalid scope '{scope}': expected one of {VALID_SCOPES}")
     if projects_mode not in VALID_PROJECTS_MODES:
         raise ValueError(f"Invalid projects_mode '{projects_mode}': expected one of {VALID_PROJECTS_MODES}")
+    _validate_highlight_options(highlight_chars, highlights_per_month)
     resolved_tz = local_tz or datetime.now().astimezone().tzinfo or timezone.utc
     ctx = AdapterContext(
         platform_name=platform_name or detect_platform_name(),
@@ -5511,7 +5518,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--scope",
         choices=VALID_SCOPES,
         default="metadata",
-        help="Data collection scope: metadata (default, zero content), prompts (aggregate prompt_insights), or deep (adds stratified <=90-char session_highlights)",
+        help=(
+            "Data collection scope: metadata (default, zero content), prompts (aggregate prompt_insights), "
+            f"or deep (adds stratified session_highlights, default <={MAX_SNIPPET_CHARS} chars; configurable via --highlight-chars/--highlights-per-month)"
+        ),
     )
     parser.add_argument(
         "--projects",

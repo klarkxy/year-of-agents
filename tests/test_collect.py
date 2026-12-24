@@ -1863,6 +1863,166 @@ class CollectTests(unittest.TestCase):
         self.assertEqual(len(m_highlights), 17)
         self.assertIn("2026-05", {h["month"] for h in m_highlights})
 
+    def test_narrative_receipts_dynasties_abandoned_and_privacy(self) -> None:
+        abandoned_dir = self.home / "Work" / "feb-hype-app"
+        abandoned_dir.mkdir(parents=True)
+        keeper_dir = self.home / "Work" / "yearlong-core"
+        keeper_dir.mkdir(parents=True)
+        oneshot_dir = self.home / "Work" / "weekend-toy"
+        oneshot_dir.mkdir(parents=True)
+
+        # Q1: 5 sessions on Codex (gpt-4.1) -> abandoned by Dec; H2: 6 sessions on Claude Code (claude-opus-4.6)
+        for day in (5, 8, 12, 16, 20):
+            _write_jsonl(
+                self.home / ".codex" / "sessions" / "2026" / "02" / f"rollout-{day}.jsonl",
+                [
+                    {
+                        "type": "session_meta",
+                        "timestamp": f"2026-02-{day:02d}T10:00:00Z",
+                        "payload": {"id": f"cx-{day}", "cwd": str(abandoned_dir if day < 20 else keeper_dir)},
+                    },
+                    {
+                        "type": "token_usage_record",
+                        "timestamp": f"2026-02-{day:02d}T10:01:00Z",
+                        "payload": {
+                            "response_id": f"resp-{day}",
+                            "model": "gpt-4.1",
+                            "usage": {"input_tokens": 100, "cached_input_tokens": 0, "output_tokens": 50},
+                        },
+                    },
+                    {
+                        "type": "event_msg",
+                        "timestamp": f"2026-02-{day:02d}T10:02:00Z",
+                        "payload": {"type": "user_message", "message": "Ship feb hype app"},
+                    },
+                ],
+            )
+
+        # One-shot project in May
+        _write_jsonl(
+            self.home / ".claude" / "projects" / "p-one" / "one.jsonl",
+            [
+                {
+                    "type": "user",
+                    "sessionId": "one-1",
+                    "timestamp": "2026-05-10T10:00:00Z",
+                    "cwd": str(oneshot_dir),
+                    "message": {"role": "user", "content": "Quick experiment"},
+                },
+                {
+                    "type": "assistant",
+                    "sessionId": "one-1",
+                    "timestamp": "2026-05-10T10:01:00Z",
+                    "message": {"id": "m-one", "model": "claude-opus-4-6", "usage": {"input_tokens": 10, "output_tokens": 5}},
+                },
+            ],
+        )
+
+        # H2: 6 sessions on Claude Code across Aug & Dec on keeper_dir
+        for idx, ts in enumerate(
+            (
+                "2026-08-03T10:00:00Z",
+                "2026-08-10T10:00:00Z",
+                "2026-12-01T10:00:00Z",
+                "2026-12-05T10:00:00Z",
+                "2026-12-10T10:00:00Z",
+                "2026-12-12T10:00:00Z",
+            ),
+            start=1,
+        ):
+            _write_jsonl(
+                self.home / ".claude" / "projects" / "p-keep" / f"keep-{idx}.jsonl",
+                [
+                    {
+                        "type": "user",
+                        "sessionId": f"keep-{idx}",
+                        "timestamp": ts,
+                        "cwd": str(keeper_dir),
+                        "message": {"role": "user", "content": "Keep building core"},
+                    },
+                    {
+                        "type": "assistant",
+                        "sessionId": f"keep-{idx}",
+                        "timestamp": ts,
+                        "message": {
+                            "id": f"mk-{idx}",
+                            "model": "claude-opus-4-6",
+                            "usage": {"input_tokens": 20, "output_tokens": 10},
+                        },
+                    },
+                ],
+            )
+
+        # 1) --projects all: surfaces sanitized leaf names for abandoned & longest-running projects
+        stats_all = self._run(year=2026, sources=["codex", "claude_code"], projects_mode="all")
+        nr = stats_all["narrative_receipts"]
+        self.assertEqual(nr["period_span"]["first_active_date"], "2026-02-05")
+        self.assertEqual(nr["period_span"]["last_active_date"], "2026-12-12")
+        self.assertEqual(nr["period_span"]["h1_sessions"], 6)
+        self.assertEqual(nr["period_span"]["h2_sessions"], 6)
+        self.assertEqual(nr["period_span"]["busiest_month"]["month"], "2026-02")
+        self.assertEqual(nr["period_span"]["quietest_active_month"]["month"], "2026-05")
+
+        self.assertEqual(nr["harness_shifts"]["dynasty_changes"], 1)
+        self.assertEqual([d["harness"] for d in nr["harness_shifts"]["dynasties"]], ["codex", "claude_code"])
+        self.assertEqual([h["harness"] for h in nr["harness_shifts"]["abandoned_harnesses"]], ["codex"])
+        self.assertEqual(nr["harness_shifts"]["abandoned_harnesses"][0]["sessions"], 5)
+
+        self.assertEqual(nr["model_shifts"]["dynasty_changes"], 1)
+        self.assertEqual([d["family"] for d in nr["model_shifts"]["dynasties"]], ["gpt-4.1", "claude-opus-4.6"])
+
+        pl = nr["project_lifecycles"]
+        self.assertEqual(pl["one_session_graveyard"], 1)
+        self.assertEqual(pl["abandoned_count"], 1)
+        self.assertEqual([p["name"] for p in pl["named_abandoned"]], ["feb-hype-app"])
+        self.assertEqual(pl["named_abandoned"][0]["first_date"], "2026-02-05")
+        self.assertEqual(pl["named_abandoned"][0]["last_date"], "2026-02-16")
+        self.assertEqual(pl["named_longest_running"][0]["name"], "yearlong-core")
+        self.assertNotIn("Work", json.dumps(nr))
+
+        # 2) --projects public-github (online, verified): exposes only verified owner/repo slugs
+        (abandoned_dir / ".git").mkdir(parents=True)
+        (abandoned_dir / ".git" / "config").write_text(
+            '[remote "origin"]\n\turl = https://github.com/octocat/feb-hype-app.git\n',
+            encoding="utf-8",
+        )
+
+        def fake_pub_fetch(method: str, url: str, timeout: float) -> tuple[int, str, bytes]:
+            if method == "HEAD" and url == "https://github.com/octocat/feb-hype-app":
+                return (200, url, b"")
+            return (404, url, b"")
+
+        stats_pub = self._run(
+            year=2026,
+            sources=["codex", "claude_code"],
+            offline=False,
+            http_fetch=fake_pub_fetch,
+            projects_mode="public-github",
+        )
+        pl_pub = stats_pub["narrative_receipts"]["project_lifecycles"]
+        self.assertEqual([p["name"] for p in pl_pub["named_abandoned"]], ["octocat/feb-hype-app"])
+        self.assertEqual([p["name"] for p in pl_pub["named_longest_running"]], ["octocat/feb-hype-app"])
+        self.assertNotIn("yearlong-core", json.dumps(pl_pub))
+
+        # 3) --projects none: keeps anonymous counts, emits ZERO project names
+        stats_none = self._run(year=2026, sources=["codex", "claude_code"], projects_mode="none")
+        pl_none = stats_none["narrative_receipts"]["project_lifecycles"]
+        self.assertEqual(pl_none["one_session_graveyard"], 1)
+        self.assertEqual(pl_none["abandoned_count"], 1)
+        self.assertEqual(pl_none["named_abandoned"], [])
+        self.assertEqual(pl_none["named_longest_running"], [])
+
+        # 3) --year all: h1_sessions / h2_sessions are None (no multi-year conflation)
+        stats_multi = self._run(year=None, sources=["codex", "claude_code"], projects_mode="none")
+        self.assertIsNone(stats_multi["narrative_receipts"]["period_span"]["h1_sessions"])
+        self.assertIsNone(stats_multi["narrative_receipts"]["period_span"]["h2_sessions"])
+
+        # 4) Empty data: safe defaults without errors
+        stats_empty = self._run(year=2025, sources=["codex", "claude_code"], projects_mode="none")
+        self.assertEqual(stats_empty["narrative_receipts"]["harness_shifts"]["dynasties"], [])
+        self.assertIsNone(stats_empty["narrative_receipts"]["period_span"]["busiest_month"])
+        self.assertIsNone(stats_empty["narrative_receipts"]["project_lifecycles"]["longest_running_span_days"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -19,7 +19,7 @@ Everything emitted into `year-of-agents-stats.json` obeys explicit user consent 
 - **`--scope prompts` (opt-in):**
   - Reads user prompt text strictly in memory inside `collect.py`, passes it through the mandatory scrubber, and emits **aggregate habit stats only** (`prompt_insights`: counts, length stats, language mix, question ratio, scrubbed top terms & short catchphrase openers `<= 12` chars). Zero raw prompt sentences are emitted.
 - **`--scope deep` (opt-in):**
-  - Includes `prompt_insights` plus `session_highlights`: up to 36–48 monthly stratified short topic snippets (`<= 90` chars each), strictly scrubbed of code blocks, secrets, emails, and local paths. Never emits assistant replies or full transcripts.
+  - Includes `prompt_insights` plus `session_highlights`: monthly stratified short topic snippets (default up to 4/month, `<= 90` chars each; configurable via `--highlights-per-month 1..12` and `--highlight-chars 30..240`), strictly scrubbed of code blocks, secrets, emails, and local paths. Never emits assistant replies or full transcripts.
 - **Mandatory Scrubber (always runs for `prompts` and `deep`):**
   - Strips fenced code blocks (`` ```...``` ``) and long inline code.
   - Redacts API keys/tokens (`sk-`, `gho_`, `ghp_`, `github_pat_`, `xox*`, `AIza`, `AKIA`, JWT `eyJ...`, `Bearer ...`, PEM private keys, `api_key/token/secret/password=` assignments, URL `user:pass@`), email addresses, and local absolute paths (`C:\...`, `H:\...`, `/Users/...`, `/home/...`).

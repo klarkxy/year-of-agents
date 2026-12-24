@@ -54,8 +54,12 @@ VALID_SCOPES = ("metadata", "prompts", "deep")
 VALID_PROJECTS_MODES = ("public-github", "none", "all")
 MAX_SESSION_HIGHLIGHTS = 48
 HIGHLIGHTS_PER_MONTH = 4
+MIN_HIGHLIGHTS_PER_MONTH = 1
+MAX_HIGHLIGHTS_PER_MONTH_LIMIT = 12
 MAX_LOCAL_PROJECTS = 30
 MAX_SNIPPET_CHARS = 90
+MIN_SNIPPET_CHARS = 30
+MAX_SNIPPET_CHARS_LIMIT = 240
 MAX_OPENER_CHARS = 12
 LONG_PASTE_CHARS = 4000
 DEVIN_LARGE_DB_BYTES = 250 * 1024 * 1024
@@ -4147,8 +4151,23 @@ def _compute_prompt_insights(prompts: list[str]) -> dict[str, Any]:
     }
 
 
-def _build_session_highlights(matched: list[SessionRecord], local_tz: tzinfo) -> list[dict[str, Any]]:
-    """Build up to 48 stratified monthly samples of scrubbed <= 90-char topic snippets."""
+def _build_session_highlights(
+    matched: list[SessionRecord],
+    local_tz: tzinfo,
+    *,
+    max_snippet_chars: int = MAX_SNIPPET_CHARS,
+    highlights_per_month: int = HIGHLIGHTS_PER_MONTH,
+) -> list[dict[str, Any]]:
+    """Build monthly stratified samples of scrubbed topic snippets."""
+    if not (MIN_SNIPPET_CHARS <= max_snippet_chars <= MAX_SNIPPET_CHARS_LIMIT):
+        raise ValueError(
+            f"max_snippet_chars must be between {MIN_SNIPPET_CHARS} and {MAX_SNIPPET_CHARS_LIMIT}"
+        )
+    if not (MIN_HIGHLIGHTS_PER_MONTH <= highlights_per_month <= MAX_HIGHLIGHTS_PER_MONTH_LIMIT):
+        raise ValueError(
+            f"highlights_per_month must be between {MIN_HIGHLIGHTS_PER_MONTH} and {MAX_HIGHLIGHTS_PER_MONTH_LIMIT}"
+        )
+    max_highlights = highlights_per_month * 12
     by_month: dict[str, list[tuple[tuple[int, int, str, str, str], dict[str, Any]]]] = defaultdict(list)
 
     for s in matched:
@@ -4161,11 +4180,11 @@ def _build_session_highlights(matched: list[SessionRecord], local_tz: tzinfo) ->
         snip = re.sub(r"\s+", " ", chosen_snip).strip()
         if not snip:
             continue
-        if len(snip) > MAX_SNIPPET_CHARS:
-            cut = snip[: MAX_SNIPPET_CHARS - 3].rstrip()
+        if len(snip) > max_snippet_chars:
+            cut = snip[: max_snippet_chars - 3].rstrip()
             if " " in cut and not _CJK_CHAR_RE.search(cut[-4:]):
                 sp = cut.rfind(" ")
-                if sp >= 40:
+                if sp >= max(20, max_snippet_chars // 2):
                     cut = cut[:sp].rstrip()
             snip = f"{cut}..."
 
@@ -4191,21 +4210,21 @@ def _build_session_highlights(matched: list[SessionRecord], local_tz: tzinfo) ->
     per_month_selected: dict[str, list[dict[str, Any]]] = {}
     for m_str, items in sorted(by_month.items()):
         items.sort(key=lambda x: x[0])
-        per_month_selected[m_str] = [entry for _, entry in items[:HIGHLIGHTS_PER_MONTH]]
+        per_month_selected[m_str] = [entry for _, entry in items[:highlights_per_month]]
 
     selected: list[dict[str, Any]] = []
     total_available = sum(len(v) for v in per_month_selected.values())
-    if total_available <= MAX_SESSION_HIGHLIGHTS:
+    if total_available <= max_highlights:
         for m_str in sorted(per_month_selected):
             selected.extend(per_month_selected[m_str])
     else:
-        for idx in range(HIGHLIGHTS_PER_MONTH):
+        for idx in range(highlights_per_month):
             for m_str in sorted(per_month_selected):
                 if idx < len(per_month_selected[m_str]):
                     selected.append(per_month_selected[m_str][idx])
-                    if len(selected) >= MAX_SESSION_HIGHLIGHTS:
+                    if len(selected) >= max_highlights:
                         break
-            if len(selected) >= MAX_SESSION_HIGHLIGHTS:
+            if len(selected) >= max_highlights:
                 break
 
     selected.sort(key=lambda h: (h["month"], h["date"], h["harness"], h["topic_snippet"]))
@@ -4489,6 +4508,8 @@ def build_stats(
     http_fetch: HttpFetchFn | None = None,
     scope: str = "metadata",
     projects_mode: str = "public-github",
+    highlight_chars: int = MAX_SNIPPET_CHARS,
+    highlights_per_month: int = HIGHLIGHTS_PER_MONTH,
 ) -> dict[str, Any]:
     if scope not in VALID_SCOPES:
         raise ValueError(f"Invalid scope '{scope}': expected one of {VALID_SCOPES}")
@@ -4965,6 +4986,8 @@ def build_stats(
             "sessions": ra["sessions"],
             "turns": ra["turns"] if ra["has_turns"] else None,
             "active_days": len(ra["dates"]),
+            "first_date": min(ra["dates"]).isoformat() if ra["dates"] else None,
+            "last_date": max(ra["dates"]).isoformat() if ra["dates"] else None,
             "tokens_total": ra["tokens"].total if ra["tokens"].has_usage else None,
             "harnesses": sorted(ra["harnesses"]),
             "language": ra["info"]["language"],
@@ -4994,6 +5017,8 @@ def build_stats(
                 "sessions": lp["sessions"],
                 "turns": lp["turns"] if lp["has_turns"] else None,
                 "active_days": len(lp["dates"]),
+                "first_date": min(lp["dates"]).isoformat() if lp["dates"] else None,
+                "last_date": max(lp["dates"]).isoformat() if lp["dates"] else None,
                 "tokens_total": lp["tokens"].total if lp["tokens"].has_usage else None,
                 "harnesses": sorted(lp["harnesses"]),
                 "is_public_github": phash in public_project_hashes,
@@ -5014,7 +5039,12 @@ def build_stats(
         all_scrubbed_prompts = [p for s in matched for p in s.user_prompts]
         prompt_insights_out = _compute_prompt_insights(all_scrubbed_prompts)
     if scope == "deep":
-        session_highlights_out = _build_session_highlights(matched, local_tz)
+        session_highlights_out = _build_session_highlights(
+            matched,
+            local_tz,
+            max_snippet_chars=highlight_chars,
+            highlights_per_month=highlights_per_month,
+        )
 
     busiest_hour = max(hourly_out, key=lambda h: (h["sessions"], h["tokens_total"] or 0)) if total_sess_cnt else None
     busiest_weekday = max(weekday_out, key=lambda w: (w["sessions"], w["tokens_total"] or 0)) if total_sess_cnt else None
@@ -5330,6 +5360,8 @@ def collect_all(
     http_fetch: HttpFetchFn | None = None,
     scope: str = "metadata",
     projects_mode: str = "public-github",
+    highlight_chars: int = MAX_SNIPPET_CHARS,
+    highlights_per_month: int = HIGHLIGHTS_PER_MONTH,
 ) -> dict[str, Any]:
     if scope not in VALID_SCOPES:
         raise ValueError(f"Invalid scope '{scope}': expected one of {VALID_SCOPES}")
@@ -5402,6 +5434,8 @@ def collect_all(
         http_fetch=http_fetch,
         scope=scope,
         projects_mode=projects_mode,
+        highlight_chars=highlight_chars,
+        highlights_per_month=highlights_per_month,
     )
 
 
@@ -5422,6 +5456,19 @@ def _parse_year_arg(raw: str) -> int | None:
     if year < 2020 or year > 2100:
         raise argparse.ArgumentTypeError(f"Year out of supported range: {year}")
     return year
+
+
+def _bounded_int_arg(low: int, high: int, label: str) -> Callable[[str], int]:
+    def _parse(raw: str) -> int:
+        try:
+            val = int(raw)
+        except ValueError as exc:
+            raise argparse.ArgumentTypeError(f"Invalid {label} '{raw}': expected integer") from exc
+        if val < low or val > high:
+            raise argparse.ArgumentTypeError(f"{label} must be between {low} and {high}, got {val}")
+        return val
+
+    return _parse
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -5472,6 +5519,18 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default="public-github",
         help="Project disclosure mode: public-github (default), none (disable GitHub checks), or all (include local_projects leaf basenames)",
     )
+    parser.add_argument(
+        "--highlight-chars",
+        type=_bounded_int_arg(MIN_SNIPPET_CHARS, MAX_SNIPPET_CHARS_LIMIT, "--highlight-chars"),
+        default=MAX_SNIPPET_CHARS,
+        help=f"Max characters per scrubbed --scope deep topic snippet ({MIN_SNIPPET_CHARS}-{MAX_SNIPPET_CHARS_LIMIT}, default: {MAX_SNIPPET_CHARS})",
+    )
+    parser.add_argument(
+        "--highlights-per-month",
+        type=_bounded_int_arg(MIN_HIGHLIGHTS_PER_MONTH, MAX_HIGHLIGHTS_PER_MONTH_LIMIT, "--highlights-per-month"),
+        default=HIGHLIGHTS_PER_MONTH,
+        help=f"Max scrubbed --scope deep snippets per month ({MIN_HIGHLIGHTS_PER_MONTH}-{MAX_HIGHLIGHTS_PER_MONTH_LIMIT}, default: {HIGHLIGHTS_PER_MONTH})",
+    )
     return parser.parse_args(argv)
 
 
@@ -5497,6 +5556,8 @@ def main(argv: list[str] | None = None) -> int:
         offline=args.offline,
         scope=args.scope,
         projects_mode=args.projects,
+        highlight_chars=args.highlight_chars,
+        highlights_per_month=args.highlights_per_month,
     )
     payload = json.dumps(stats, indent=2 if args.pretty else None, ensure_ascii=False)
 

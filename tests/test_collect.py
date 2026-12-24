@@ -1511,8 +1511,15 @@ class CollectTests(unittest.TestCase):
         self.assertEqual(set(names.keys()), {"oss-public", "private-payroll"})
         self.assertTrue(names["oss-public"]["is_public_github"])
         self.assertEqual(names["oss-public"]["sessions"], 2)
+        self.assertEqual(names["oss-public"]["first_date"], "2026-05-01")
+        self.assertEqual(names["oss-public"]["last_date"], "2026-05-02")
         self.assertFalse(names["private-payroll"]["is_public_github"])
         self.assertEqual(names["private-payroll"]["sessions"], 1)
+        self.assertEqual(names["private-payroll"]["first_date"], "2026-05-03")
+        self.assertEqual(names["private-payroll"]["last_date"], "2026-05-03")
+        pub_repo = stats_all["projects"]["public_repos"][0]
+        self.assertEqual(pub_repo["first_date"], "2026-05-01")
+        self.assertEqual(pub_repo["last_date"], "2026-05-02")
         pg_all = stats_all["meta"]["privacy_guarantees"]
         self.assertEqual(pg_all["projects_mode"], "all")
         self.assertFalse(pg_all["private_project_names_omitted"])
@@ -1754,6 +1761,60 @@ class CollectTests(unittest.TestCase):
         # Only 3 indexed text messages count; dv-2 has no indexed rows -> honest null, not inflated
         self.assertEqual(stats["totals"]["turns"], 3)
         self.assertEqual(stats["fun_outliers"]["single_session_max_turns"]["turns"], 3)
+
+    def test_deep_highlight_sizing_options_and_validation(self) -> None:
+        long_prompt = (
+            "Rewrite the entire local agent orchestration runtime before spring and keep zero regressions "
+            "across twenty-five adapters with secret sk-live1234567890 removed cleanly"
+        )
+        for idx in range(1, 8):
+            _write_jsonl(
+                self.home / ".claude" / "projects" / "p-letter" / f"jan-{idx}.jsonl",
+                [
+                    {
+                        "type": "user",
+                        "sessionId": f"jan-{idx}",
+                        "timestamp": f"2026-01-{idx:02d}T10:00:00Z",
+                        "message": {"role": "user", "content": f"Goal {idx}: {long_prompt}"},
+                    }
+                ],
+            )
+
+        out_fp = self.home / "out" / "letter_highlights.json"
+        with mock.patch.object(collect.Path, "home", return_value=self.home):
+            rc = collect.main(
+                [
+                    "--year",
+                    "2026",
+                    "--sources",
+                    "claude_code",
+                    "--scope",
+                    "deep",
+                    "--projects",
+                    "none",
+                    "--offline",
+                    "--highlight-chars",
+                    "140",
+                    "--highlights-per-month",
+                    "6",
+                    "--output",
+                    str(out_fp),
+                ]
+            )
+        self.assertEqual(rc, 0)
+        data = json.loads(out_fp.read_text(encoding="utf-8"))
+        highlights = data["session_highlights"]
+        self.assertEqual(len(highlights), 6)
+        for item in highlights:
+            self.assertGreater(len(item["topic_snippet"]), 90)
+            self.assertLessEqual(len(item["topic_snippet"]), 140)
+            self.assertNotIn("sk-live1234567890", item["topic_snippet"])
+
+        with mock.patch("sys.stderr"):
+            with self.assertRaises(SystemExit):
+                collect.parse_args(["--highlight-chars", "999"])
+            with self.assertRaises(SystemExit):
+                collect.parse_args(["--highlights-per-month", "0"])
 
 
 if __name__ == "__main__":

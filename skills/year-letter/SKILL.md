@@ -4,7 +4,7 @@ description: >-
   Zero-install Joint Year-End Letter skill for local AI coding agents. Pools scrubbed receipts
   across 25 local harnesses via scripts/collect.py (including pre-computed narrative_receipts) to
   write an emotionally sincere, literary letter from all the agents on the user's machine — either
-  a Candid Joint Letter or an Evidence-Backed Reckoning/Roast Letter — with an optional offline
+  a Candid Joint Letter or a Year-End Reckoning / Roast Letter — with an optional offline
   stationery card and one-click redaction toggle.
 ---
 
@@ -66,7 +66,7 @@ Large local databases can take a minute or two — let the script finish.
 ### Truth Rules (One Fake Receipt Ruins the Whole Letter)
 
 - Obey every line in `headline.caveats`.
-- **Never fabricate quotes, dates, projects, or counts.** If the user chose `--scope metadata` or `--projects none` or a field is `null`, work honestly with what's present — never invent things the user "said in February".
+- **Never fabricate quotes, dates, projects, or counts.** If the user chose `--scope metadata` or `--projects none`, or a field is `null` or `[]`, work honestly with what's present — never invent things the user "said in February" or name projects that weren't disclosed.
 - **Time honesty:** `wall_clock_hours` is time the user was active; `agent_hours` is parallel work their agents did. Never say "you coded for `agent_hours` hours".
 - **Night honesty:** `fun_outliers.latest_night_session` and `earliest_morning_session` are usually on different dates. Only `temporal.activity.shortest_sleep` describes a single real night — and it reflects when *all agents* went quiet (including background runs), so phrase it accurately ("你的 Agent 一整晚只安静了 N 分钟"), not as absolute proof they stayed awake.
 - **Models & tokens:** Use `models.family_breakdown` / `narrative_receipts.model_shifts` for model-loyalty stories; use `tokens_fresh` for human-scale analogies; treat `estimated_api_usd` as a lower bound ("至少") when `is_lower_bound` is true.
@@ -79,15 +79,14 @@ Large local databases can take a minute or two — let the script finish.
 Read `headline` and `narrative_receipts` first, then `prompt_insights` and `session_highlights` (when present). You are not summarizing metrics — you are reconstructing **the real human arc** across all the agents they used this year:
 
 1. **What they stayed with vs. what they buried (`narrative_receipts.project_lifecycles`, `session_highlights`)**
-   - `named_abandoned` (`first_date` → `last_date` + `silent_days_before_period_end`) and `abandoned_count`: the projects that burned bright for two weeks in spring and went cold until winter.
+   - `abandoned_count` and `longest_running_span_days` cover **all** local project hashes anonymously; `named_abandoned` (`first_date` → `last_date` + `silent_days_before_period_end`) and `named_longest_running` are capped subsets drawn **only** from the disclosed pool (`local_projects` leaf names under `--projects all`, or verified `owner/repo` slugs under `--projects public-github`; `[]` when undisclosed). Never equate `named_longest_running[0]` with the global `longest_running_span_days` unless their spans match.
    - `one_session_graveyard`: the pile of impulsive ideas opened once and never revisited.
-   - `named_longest_running` / `longest_running_span_days`: the single obsession that refused to let go.
    - Early-year vs. late-year `session_highlights`: what they swore they were building in Q1 vs. what actually consumed them in Q4.
 2. **Tool & model infidelity (`narrative_receipts.harness_shifts`, `narrative_receipts.model_shifts`)**
-   - `dynasties` and `dynasty_changes`: which agent and model ruled spring, which one took over in autumn.
-   - `abandoned_harnesses`: the tools they poured dozens of sessions into and then ghosted for months.
-3. **Seasonal pulse & midnight habits (`narrative_receipts.period_span`, `headline`, `temporal`)**
-   - `h1_sessions` vs. `h2_sessions`, `busiest_month` vs. `quietest_active_month`, `nights_active_at_4am`, `shortest_sleep`, `longest_streak_days`, `weekend_share_pct`, `peak_day`.
+   - `dynasties` and `dynasty_changes`: which agent and model led across active months (`months` counts active months in each span, so don't overclaim unbroken activity across quiet months).
+   - `abandoned_harnesses`: the tools they poured sessions into and then ghosted before `period_end`.
+3. **Seasonal pulse & midnight habits (`narrative_receipts.period_span`, `headline`, `temporal`, `fun_outliers`)**
+   - `h1_sessions` vs. `h2_sessions`, `busiest_month` vs. `quietest_active_month`, `nights_active_at_4am`, `shortest_sleep`, `longest_streak_days`, `fun_outliers.weekend_share_pct`, `peak_day`.
 4. **Voice & temperament (`prompt_insights`, `tools.top_tools`)**
    - Recurring openers (`top_openers`), verbal tics (`top_terms`), question share, and walls of pasted logs (`long_paste_prompts`).
 

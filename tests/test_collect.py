@@ -1980,7 +1980,31 @@ class CollectTests(unittest.TestCase):
         self.assertEqual(pl["named_longest_running"][0]["name"], "yearlong-core")
         self.assertNotIn("Work", json.dumps(nr))
 
-        # 2) --projects none: keeps anonymous counts, emits ZERO project names
+        # 2) --projects public-github (online, verified): exposes only verified owner/repo slugs
+        (abandoned_dir / ".git").mkdir(parents=True)
+        (abandoned_dir / ".git" / "config").write_text(
+            '[remote "origin"]\n\turl = https://github.com/octocat/feb-hype-app.git\n',
+            encoding="utf-8",
+        )
+
+        def fake_pub_fetch(method: str, url: str, timeout: float) -> tuple[int, str, bytes]:
+            if method == "HEAD" and url == "https://github.com/octocat/feb-hype-app":
+                return (200, url, b"")
+            return (404, url, b"")
+
+        stats_pub = self._run(
+            year=2026,
+            sources=["codex", "claude_code"],
+            offline=False,
+            http_fetch=fake_pub_fetch,
+            projects_mode="public-github",
+        )
+        pl_pub = stats_pub["narrative_receipts"]["project_lifecycles"]
+        self.assertEqual([p["name"] for p in pl_pub["named_abandoned"]], ["octocat/feb-hype-app"])
+        self.assertEqual([p["name"] for p in pl_pub["named_longest_running"]], ["octocat/feb-hype-app"])
+        self.assertNotIn("yearlong-core", json.dumps(pl_pub))
+
+        # 3) --projects none: keeps anonymous counts, emits ZERO project names
         stats_none = self._run(year=2026, sources=["codex", "claude_code"], projects_mode="none")
         pl_none = stats_none["narrative_receipts"]["project_lifecycles"]
         self.assertEqual(pl_none["one_session_graveyard"], 1)

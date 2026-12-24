@@ -13,7 +13,7 @@ This repo does the deterministic part — **consent, multi-harness collection, p
 - Repo: `https://github.com/klarkxy/year-of-agents`
 - Raw base: `https://raw.githubusercontent.com/klarkxy/year-of-agents/main`
 
-> **Joint Year-End Letter mode (全机 Agent 联名年度信 / 毒舌清算信):** If the user asks for a **letter** about their year (candid reflection or evidence-backed roast — e.g. *"联名写一封年度信"*, *"写一封骂醒我的清算信"*) instead of a slide deck, load `skills/year-letter/SKILL.md` (`https://raw.githubusercontent.com/klarkxy/year-of-agents/main/skills/year-letter/SKILL.md`) and follow it instead of this file's deck workflow.
+> **Joint Year-End Letter mode (全机 Agent 联名年度信 / 毒舌清算信):** If the user asks for a **letter** about their year (Candid Joint Letter or Year-End Reckoning / Roast Letter — e.g. *"联名写一封年度信"*, *"写一封骂醒我的清算信"*) instead of a slide deck, load `skills/year-letter/SKILL.md` (`https://raw.githubusercontent.com/klarkxy/year-of-agents/main/skills/year-letter/SKILL.md`) and follow it instead of this file's deck workflow.
 
 ## 0. Confirm Scope & Vibe (One Compact Turn)
 

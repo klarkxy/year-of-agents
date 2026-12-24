@@ -4503,7 +4503,7 @@ def _collapse_monthly_leaders(
     label_key: str,
     display_fn: Callable[[str], str] | None = None,
 ) -> list[dict[str, Any]]:
-    """Collapse monthly top leaders into contiguous dynasty spans."""
+    """Collapse consecutive active-month leaders into dynasty spans (`months` counts active months in span)."""
     dynasties: list[dict[str, Any]] = []
     for m_str in sorted(monthly_counts):
         counts = monthly_counts[m_str]

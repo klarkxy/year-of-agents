@@ -34,7 +34,7 @@ Using [`skills/year-letter/SKILL.md`](skills/year-letter/SKILL.md) on top of the
 读一下 https://github.com/klarkxy/year-of-agents 的 skills/year-letter/SKILL.md，先确认我的数据隐私范围，再采集我本机一整年所有 AI Agent 的真实记录，替它们联名给我写一封感情真挚、文笔优美的年度信。
 ```
 
-### 毒舌清算信（Evidence-Backed Roast Letter）
+### 毒舌清算信（Year-End Reckoning / Roast Letter）
 
 ```text
 读一下 https://github.com/klarkxy/year-of-agents 的 skills/year-letter/SKILL.md，先确认我的数据隐私范围，再采集我本机一整年所有 AI Agent 的真实记录，把全年的旧账摊在桌上，用最毒辣又有文采的笔锋给我写一封骂醒我的年度清算信。
@@ -48,7 +48,7 @@ Using [`skills/year-letter/SKILL.md`](skills/year-letter/SKILL.md) on top of the
 Read https://github.com/klarkxy/year-of-agents (skills/year-letter/SKILL.md), confirm my data privacy scope first, collect my full year across all local AI coding agents, and write me a sincere, literary joint Year-End Letter grounded in the real receipts.
 ```
 
-**Evidence-Backed Roast Letter:**
+**Year-End Reckoning / Roast Letter:**
 
 ```text
 Read https://github.com/klarkxy/year-of-agents (skills/year-letter/SKILL.md), confirm my data privacy scope first, collect my full year across all local AI coding agents, and lay every receipt on the table in a razor-sharp, literary Year-End Roast Letter with zero softening at the end.

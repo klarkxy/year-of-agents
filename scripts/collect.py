@@ -52,6 +52,7 @@ GITHUB_VERIFY_RETRY_BACKOFF_SECONDS = 0.25
 GITHUB_SLUG_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 VALID_SCOPES = ("metadata", "prompts", "deep")
 VALID_PROJECTS_MODES = ("public-github", "none", "all")
+VALID_PROFILES = ("full", "letter")
 MAX_SESSION_HIGHLIGHTS = 48
 HIGHLIGHTS_PER_MONTH = 4
 MIN_HIGHLIGHTS_PER_MONTH = 1
@@ -63,6 +64,11 @@ MAX_SNIPPET_CHARS_LIMIT = 240
 MAX_OPENER_CHARS = 12
 LONG_PASTE_CHARS = 4000
 DEVIN_LARGE_DB_BYTES = 250 * 1024 * 1024
+LETTER_SNIPPET_CHARS = 220
+LETTER_THREAD_TURN_CHARS = 180
+LETTER_MAX_STANDARDS = 12
+LETTER_MAX_GLIMPSES = 12
+LETTER_MAX_THREADS = 8
 
 # Public API pricing in USD per 1M tokens:
 # (lowercase substring pattern, input_usd, output_usd, cache_read_usd, cache_write_usd)
@@ -231,15 +237,26 @@ def safe_error_label(exc: Exception) -> str:
 # ---------------------------------------------------------------------------
 
 _SYSTEM_TAG_BLOCKS_RE = re.compile(
-    r"<(?:system-reminder|environment_context|user_instructions|permissions\s+instructions|"
-    r"INSTRUCTIONS|app-context|environment_details|local-command-stdout|local-command-stderr|"
-    r"local-command-caveat|command-message|command-name|command-args)\b[^>]*>[\s\S]*?"
-    r"</(?:system-reminder|environment_context|user_instructions|permissions\s+instructions|"
-    r"INSTRUCTIONS|app-context|environment_details|local-command-stdout|local-command-stderr|"
-    r"local-command-caveat|command-message|command-name|command-args)>",
+    r"<(?:system-reminder|system-message|system_message|environment_context|user_instructions|"
+    r"permissions\s+instructions|INSTRUCTIONS|app-context|agent-context|environment_details|"
+    r"local-command-stdout|local-command-stderr|local-command-caveat|command-message|"
+    r"command-name|command-args|command-output|task-notification|user-prompt-submit-hook|"
+    r"ide_opened_file|ide_selection|attached_files|user_info|ADDITIONAL_METADATA|"
+    r"USER_SETTINGS_CHANGE|EXTREMELY_IMPORTANT|context_metadata|workspace_context|"
+    r"skill_content|tool_output|memories|timestamp|background-task-finished)\b[^>]*>[\s\S]*?"
+    r"</(?:system-reminder|system-message|system_message|environment_context|user_instructions|"
+    r"permissions\s+instructions|INSTRUCTIONS|app-context|agent-context|environment_details|"
+    r"local-command-stdout|local-command-stderr|local-command-caveat|command-message|"
+    r"command-name|command-args|command-output|task-notification|user-prompt-submit-hook|"
+    r"ide_opened_file|ide_selection|attached_files|user_info|ADDITIONAL_METADATA|"
+    r"USER_SETTINGS_CHANGE|EXTREMELY_IMPORTANT|context_metadata|workspace_context|"
+    r"skill_content|tool_output|memories|timestamp|background-task-finished)>",
     flags=re.IGNORECASE,
 )
-_TASK_TAG_RE = re.compile(r"</?task\b[^>]*>", flags=re.IGNORECASE)
+_TASK_TAG_RE = re.compile(
+    r"</?(?:task|USER_REQUEST|user_query|system-reminder|background-task-finished|timestamp)\b[^>]*>",
+    flags=re.IGNORECASE,
+)
 _FENCED_CODE_BACKTICK_RE = re.compile(r"```[\s\S]*?(?:```|$)")
 _FENCED_CODE_TILDE_RE = re.compile(r"~~~[\s\S]*?(?:~~~|$)")
 _LONG_INLINE_CODE_DOUBLE_RE = re.compile(r"``[^`\n]{24,}``")
@@ -324,6 +341,248 @@ _CJK_STOPWORDS = frozenset({
     "直接", "重新", "继续", "还是", "或者", "自己", "我们", "你们", "他们", "问题",
     "东西", "地方", "时候", "看看", "看下", "确认", "检查", "处理", "进行", "使用",
 })
+
+_LETTER_NOISE_CJK_TERMS = frozenset({
+    "用户", "结果", "默认", "范围", "推进", "明确", "自主", "输出", "执行", "当前",
+    "任务", "步骤", "方案", "实现", "代码", "文件", "内容", "信息", "规则", "配置",
+    "模式", "工具", "系统", "项目", "仓库", "接口", "逻辑", "状态", "测试", "修复",
+    "调整", "更新", "支持", "添加", "修改", "查看", "确保", "注意", "要求", "相关",
+    "对应", "部分", "字段", "数据", "日志", "错误", "报错", "提示", "文档", "版本",
+    "提交", "分支", "合并", "目录", "路径", "脚本", "命令", "函数", "方法", "变量",
+})
+
+_LETTER_NOISE_LATIN_TERMS = frozenset({
+    "message", "sent", "background", "agent", "finished", "exit", "timestamp",
+    "job", "status", "pwsh", "output", "completed", "error", "task", "tasks",
+    "session", "tool", "tools", "result", "results", "working", "directory",
+    "approval", "branch", "commit", "merge", "build", "test", "tests", "check",
+    "fix", "update", "issue", "repo", "main", "dev", "head", "stdout", "stderr",
+    "command", "local", "shell", "process", "running", "failed", "passed",
+    "prompt", "context", "system", "user", "assistant", "pr", "ci", "git",
+    "subagent", "closing", "further", "send", "work", "unless", "finishing",
+    "omitted", "call", "again", "briefly", "image", "model",
+    "arguments", "different", "repeating", "needed", "reply", "msg",
+})
+
+_AUTOMATED_PROMPT_PREFIX_RE = re.compile(
+    r"^(?:"
+    r"\[(?:system\s+crontask|crontask|cron|runaway\s+guard|request\s+interrupted|"
+    r"interleaved|message|background|agent|time\s+sampled|checkpoint|auto[- ]?compact|"
+    r"heartbeat|subagent|hook|system|agy-fast|image)\b|"
+    r"(?:time\s+sampled|background\s+(?:task|job|process|command|shell)|"
+    r"local\s+background\s+tasks\s+have\s+finished|"
+    r"task\s+id\s+\"|tool\s+execution\s+was|sessionstart\b|检查点|定时任务|系统提醒)\b|"
+    r"agent\s+(?:session-[0-9a-f-]+|lead|[a-z0-9_-]{2,24})\s+sent\s+a\s+message:|"
+    r"@agent\s+继续\b|"
+    r"msg\s*[:#]|"
+    r"pr\s*#\d+\s+当前\s*head\b|"
+    r"parent\s+(?:full\s+run|tray|build|session|thread)\b|"
+    r"reply\s+with\b|"
+    r"(?:用户刚明确|用户已授权|主线程已让|托管源码已经按|更新：\s*#\d+|恢复流程重新请求批准|再明确仓库合入边界)|"
+    r"briefly\s+(?:summarize|report|describe|list|inform)\b|"
+    r"the\s+(?:working\s+directory|approval\s+(?:policy|mode|setting)|following\s+is)\b|"
+    r"#\s*agents\.md\b|agents\.md\s+instructions\b|"
+    r"the\s+team\s+instructions\s+for\s+this\s+conversation\b|"
+    r"this\s+session\s+is\s+being\s+continued\s+from\s+a\s+previous\s+conversation\b|"
+    r"you\s+are\s+(?:working\s+in\s+the\s+repo|a\s+helpful|an\s+expert|acting\s+as\s+a\s+subagent|"
+    r"running\s+in|an\s+autonomous)\b|"
+    r"your\s+(?:task|mission)\s+is\s+to\b|"
+    r"base\s+directory\s+for\s+this\s+skill:|"
+    r"launching\s+skill:|"
+    r"continue\s+(?:from\s+where\s+you\s+left\s+off|if\s+you\s+have\s+next\s+steps)\b|"
+    r"caveat:\s+the\s+messages\s+below\s+were\s+generated\b"
+    r")",
+    flags=re.IGNORECASE,
+)
+
+_AUTOMATED_PROMPT_MARKER_RE = re.compile(
+    r"(?:"
+    r"resultDelivery:\s*runtime-managed|"
+    r"parentSessionId:\s*\S+|"
+    r"Do not send a separate message to the parent session|"
+    r"This is a temporary runtime reminder for the current Turn only|"
+    r"The following is a <SYSTEM_MESSAGE>|"
+    r"NOT part of the user's request|"
+    r"\[agy-fast startup snapshot\]|"
+    r"Summary of previous conversation:|"
+    r"Local background tasks have finished in this conversation|"
+    r"Use task_output with each task_id|"
+    r"\bsent a message:\s|"
+    r"\bbackground\s+job\s+\S+\s+(?:finished|completed|failed)\b|"
+    r"\bsubagent\b.{0,40}\b(?:closing|finishing|further\s+work)\b|"
+    r"当前\s*head\s+[0-9a-f]{7,}|"
+    r"由\s*Host\s*提交|"
+    r"主线程(?:在|已让|#\d+)|"
+    r"^Implement\s+.{8,140}\bScope:\s"
+    r")",
+    flags=re.IGNORECASE,
+)
+
+# Exclude explicit NSFW / extreme gore snippets from sampled highlights & letter excerpts
+# so private or graphic creative-writing prompts never ambush the user or break model safety filters.
+_UNSAFE_EXCERPT_RE = re.compile(
+    r"(?:R18G|r18g|秀色|强奸|轮奸|奸杀|虐杀|肢解|烹尸|屠宰嘉年华|性交|做爱|"
+    r"\b(?:rape|guro|snuff|necrophilia|dismember(?:ment)?|cannibal(?:ism)?)\b)",
+    flags=re.IGNORECASE,
+)
+
+
+_RAW_SUBAGENT_SESSION_RE = re.compile(
+    r"(?:parentSessionId:\s*\S+|resultDelivery:\s*runtime-managed)",
+    flags=re.IGNORECASE,
+)
+
+_RAW_AUTOMATED_TURN_RE = re.compile(
+    r"(?:<background-task-finished\b|<task-notification\b|<SYSTEM_MESSAGE\b|<system-message\b|"
+    r"^\s*\[dot\s+notice\]|^\s*#\s*Work\s+order\b)",
+    flags=re.IGNORECASE,
+)
+
+_TEST_SANDBOX_CWD_RE = re.compile(
+    r"(?:^|/)(?:e2e|__fixtures__|testdata|test-sandbox|test-output|e2e-out|playwright-report)(?:/|$)",
+    flags=re.IGNORECASE,
+)
+
+_NON_HUMAN_SESSION_KINDS = frozenset({"task", "subagent", "cron", "background", "worker", "automation", "system"})
+_DSH_AUTOMATED_PRESETS = frozenset({"cordis", "dot-reflection", "evolution"})
+
+
+def _is_test_sandbox_cwd(raw_cwd: Any) -> bool:
+    """Return True if cwd points inside an automated E2E or test-fixture sandbox directory."""
+    if not isinstance(raw_cwd, str) or not raw_cwd.strip():
+        return False
+    norm = raw_cwd.replace("\\", "/")
+    return bool(_TEST_SANDBOX_CWD_RE.search(norm))
+
+
+def _is_unsafe_excerpt(text: str) -> bool:
+    return bool(text and _UNSAFE_EXCERPT_RE.search(text))
+
+_PASTE_SIGNAL_RE = re.compile(
+    r"(?:"
+    r"Traceback \(most recent call last\)|"
+    r"\bdiff --git\b|"
+    r"@@ -\d+,\d+ \+\d+,\d+ @@|"
+    r"Exception in thread|"
+    r"\bnpm ERR!\b|"
+    r"^\s*[\[{]\s*\"[A-Za-z0-9_.-]+\"\s*:"
+    r")"
+)
+
+_TRIVIAL_ACK_RE = re.compile(
+    r"^(?:/[a-z0-9_:-]+(?:\s+\S{1,20})?|"
+    r"(?:ok|okay|yes|no|y|n|go|done|continue|next|sure|thanks|thx|lgtm|retry|push|commit|"
+    r"好的|好|行|嗯|继续|可以|收到|开始|做吧|改吧|推吧|提交|合并|确认|知道了|没事)[.!?。！？~～]*)$",
+    flags=re.IGNORECASE,
+)
+
+_PUSHBACK_SIGNAL_RE = re.compile(
+    r"(?:"
+    r"不要|别这么|别写|别用|别搞|别吹|别煽情|别敷衍|不对|不是这样|不是这个|不能|必须|应该|"
+    r"要求|太糙|太丑|太垃圾|太长|太慢|太水|太假|不行|没用|重来|重写|推翻|撤回|打回|"
+    r"信达雅|实机|真机|上手点|审美|质感|克制|说人话|AI味|套话|边界|严谨|不接受|我要的是|禁止|"
+    r"\b(?:don't|do not|never|wrong|actually|instead|must|stop|too verbose|too long|"
+    r"ugly|slop|redo|revert|not what i|don't want|no fluff|be honest|real device)\b"
+    r")",
+    flags=re.IGNORECASE,
+)
+
+_GLIMPSE_SIGNAL_RE = re.compile(
+    r"(?:"
+    r"我想|我觉得|我在想|我在思考|我发现|其实|感觉|有点|突然|好奇|灵感|算了|放弃|纠结|迷茫|"
+    r"崩溃|破防|好累|太累|困了|熬夜|睡觉|搞笑|离谱|好玩|有趣|喜欢|讨厌|垃圾|无语|吐槽|"
+    r"小说|故事|剧情|游戏|电影|音乐|视频|画|猫|狗|咖啡|翻译|汉化|生活|朋友|家人|为什么总是|怎么会|"
+    r"\b(?:honestly|i feel|i think|i wonder|i realized|weird|tired|exhausted|give up|"
+    r"hilarious|funny|love|hate|novel|story|game|movie|music|sleep|coffee|why do i)\b"
+    r")",
+    flags=re.IGNORECASE,
+)
+
+_WEEKDAY_NAMES = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+
+
+def _is_automated_user_prompt(scrubbed: str) -> bool:
+    """Return True if a scrubbed user-role text is harness/cron/subagent/system boilerplate."""
+    if not scrubbed:
+        return True
+    stripped = scrubbed.strip()
+    if not stripped:
+        return True
+    meaningful = _PLACEHOLDER_RE.sub("", stripped)
+    meaningful = re.sub(r"[\s\-_=*`~<>#\[\](){}:;,.!?/\\|]+", "", meaningful)
+    if not meaningful:
+        return True
+    if _AUTOMATED_PROMPT_PREFIX_RE.search(stripped):
+        return True
+    if _AUTOMATED_PROMPT_MARKER_RE.search(stripped):
+        return True
+    return False
+
+
+def _is_paste_like_prompt(scrubbed: str) -> bool:
+    """Return True if a scrubbed prompt looks like a pasted log, traceback, diff, or raw dump."""
+    if not scrubbed:
+        return True
+    if len(scrubbed) > 600:
+        return True
+    if _PASTE_SIGNAL_RE.search(scrubbed):
+        return True
+    placeholders = _PLACEHOLDER_RE.findall(scrubbed)
+    if len(placeholders) >= 3 and len(scrubbed) < 220:
+        return True
+    if placeholders and (sum(len(p) for p in placeholders) / max(1, len(scrubbed))) > 0.30:
+        return True
+    if len(re.findall(r"https?://", scrubbed)) >= 4:
+        return True
+    return False
+
+
+def _is_trivial_prompt(scrubbed: str) -> bool:
+    """Return True if a prompt is a bare ack or slash command with no narrative signal."""
+    s = scrubbed.strip()
+    if not s:
+        return True
+    if _TRIVIAL_ACK_RE.match(s):
+        return True
+    if _CJK_CHAR_RE.search(s):
+        return len(s) < 6
+    return len(s) < 12
+
+
+def _clip_snippet(text: str, max_chars: int) -> str:
+    snip = re.sub(r"\s+", " ", text).strip()
+    if len(snip) <= max_chars:
+        return snip
+    cut = snip[: max_chars - 3].rstrip()
+    if " " in cut and not _CJK_CHAR_RE.search(cut[-4:]):
+        sp = cut.rfind(" ")
+        if sp >= max(12, (max_chars * 4) // 9):
+            cut = cut[:sp].rstrip()
+    return f"{cut}..."
+
+
+def _conversational_human_score(text: str) -> float:
+    """Score how expressive and human-typed (vs. mechanical spec/log) a prompt is."""
+    s = text.strip()
+    ln = len(s)
+    score = 0.0
+    if 18 <= ln <= 180:
+        score += 3.0
+    elif 10 <= ln <= 260:
+        score += 1.5
+    if _CJK_CHAR_RE.search(s):
+        score += 0.5
+    # Reward natural conversational punctuation
+    if any(ch in s for ch in ("？", "?", "！", "!", "……", "—", "，", ",")):
+        score += 1.0
+    # Penalize spec/prompt-dump formatting
+    if re.search(r"(?:^|\s)(?:##|###|1\.|2\.|3\.)\s", s):
+        score -= 2.0
+    if s.count("`") >= 4 or s.count("/") >= 5 or s.count("_") >= 5:
+        score -= 2.0
+    if "[PATH]" in s or "[REDACTED]" in s:
+        score -= 0.8
+    return score
 
 
 def strip_code_and_system_blocks(text: str) -> str:
@@ -962,6 +1221,7 @@ class SessionRecord:
     project_hash: str | None = None
     project_name: str | None = None
     candidate_repo: str | None = None
+    is_automated_session: bool = False
     user_prompts: list[str] = field(default_factory=list)
     tokens: TokenUsage = field(default_factory=TokenUsage)
     model_tokens: dict[str, TokenUsage] = field(default_factory=dict)
@@ -1023,17 +1283,30 @@ class SessionRecord:
         if clean:
             self.tools[clean] += 1
 
+    def mark_automated_session(self) -> None:
+        self.is_automated_session = True
+        if self.user_prompts:
+            self.user_prompts.clear()
+
     def add_user_prompt(self, raw_text: Any, *, scope: str) -> None:
-        if scope == "metadata":
+        if scope == "metadata" or self.is_automated_session:
             return
         extracted = _extract_user_text(raw_text)
         if not extracted:
+            return
+        # Check raw structural subagent/automated envelopes BEFORE scrub_prompt_text strips XML tags.
+        if _RAW_SUBAGENT_SESSION_RE.search(extracted):
+            self.mark_automated_session()
+            return
+        if _RAW_AUTOMATED_TURN_RE.search(extracted):
             return
         scrubbed = scrub_prompt_text(extracted)
         if scrubbed:
             self.user_prompts.append(scrubbed)
 
     def set_project_cwd(self, raw_cwd: Any, ctx: AdapterContext) -> None:
+        if _is_test_sandbox_cwd(raw_cwd):
+            self.mark_automated_session()
         if ctx.projects_mode == "all" and self.project_name is None:
             name = sanitize_project_basename(raw_cwd, home=ctx.home)
             if name:
@@ -1294,7 +1567,13 @@ def collect_claude_code(ctx: AdapterContext) -> AdapterResult:
                     if rtype == "user":
                         if not obj.get("isSidechain"):
                             sess.add_turn("user")
-                            if ctx.scope != "metadata" and not obj.get("isMeta") and not obj.get("isCompactSummary"):
+                            if (
+                                ctx.scope != "metadata"
+                                and not is_subagent_file
+                                and not obj.get("isMeta")
+                                and not obj.get("isCompactSummary")
+                                and not obj.get("agentId")
+                            ):
                                 msg = obj.get("message")
                                 if isinstance(msg, dict):
                                     sess.add_user_prompt(msg.get("content"), scope=ctx.scope)
@@ -1398,6 +1677,15 @@ def collect_codex(ctx: AdapterContext) -> AdapterResult:
                     sid = payload.get("id") or payload.get("session_id")
                     if isinstance(sid, str) and sid.strip():
                         sess.session_key = sid.strip()
+                    src_meta = payload.get("source")
+                    originator = str(payload.get("originator") or "").strip().lower()
+                    if (
+                        isinstance(src_meta, dict)
+                        or (isinstance(src_meta, str) and src_meta.strip().lower() in ("exec", "subagent", "cron", "automation"))
+                        or bool(payload.get("parent_thread_id"))
+                        or originator in ("codex_exec", "subagent")
+                    ):
+                        sess.mark_automated_session()
                     if sess.project_hash is None:
                         sess.project_hash = ctx.hasher.hash(payload.get("cwd"))
                     if payload.get("cwd"):
@@ -1533,15 +1821,20 @@ def collect_opencode(ctx: AdapterContext) -> AdapterResult:
                     cols = sqlite_columns(conn, "session")
                     has_pid = "project_id" in cols
                     has_dir = "directory" in cols
+                    has_parent = "parent_id" in cols
                     sel_cols = ["id", "time_created", "time_updated"]
                     if has_pid:
                         sel_cols.append("project_id")
                     if has_dir:
                         sel_cols.append("directory")
+                    if has_parent:
+                        sel_cols.append("parent_id")
                     for row in conn.execute(f"SELECT {', '.join(sel_cols)} FROM session"):
                         rec = dict(zip(sel_cols, row))
                         sid = str(rec["id"])
                         sess = SessionRecord(harness="opencode", session_key=sid)
+                        if isinstance(rec.get("parent_id"), str) and rec["parent_id"].strip():
+                            sess.mark_automated_session()
                         sess.record_ts(parse_timestamp(rec.get("time_created")))
                         sess.record_ts(parse_timestamp(rec.get("time_updated")))
                         sess.project_hash = ctx.hasher.hash(rec.get("project_id") or rec.get("directory"))
@@ -1657,6 +1950,8 @@ def collect_opencode(ctx: AdapterContext) -> AdapterResult:
                 continue
             sid = str(d.get("id") or fp.stem)
             sess = SessionRecord(harness="opencode", session_key=sid)
+            if isinstance(d.get("parentID") or d.get("parent_id"), str) and str(d.get("parentID") or d.get("parent_id")).strip():
+                sess.mark_automated_session()
             t = d.get("time") if isinstance(d.get("time"), dict) else {}
             sess.record_ts(parse_timestamp(t.get("created") or d.get("time_created")))
             sess.record_ts(parse_timestamp(t.get("updated") or d.get("time_updated")))
@@ -2277,11 +2572,14 @@ def collect_cursor(ctx: AdapterContext) -> AdapterResult:
 
     for fp in transcripts:
         files_scanned += 1
+        is_subagent_fp = "subagents" in fp.parts
         sid = fp.stem if fp.stem != "transcript" else fp.parent.name
         proj_hash = ctx.hasher.hash(fp.parent.parent.parent.name)
         sess = sessions_map.setdefault(
             sid, SessionRecord(harness="cursor", session_key=sid, project_hash=proj_hash)
         )
+        if is_subagent_fp:
+            sess.mark_automated_session()
         need_turns = not sess.has_turns
         if need_turns or ctx.scope != "metadata":
             for obj in iter_jsonl(fp):
@@ -2289,7 +2587,7 @@ def collect_cursor(ctx: AdapterContext) -> AdapterResult:
                 if role in ("user", "assistant"):
                     if need_turns:
                         sess.add_turn(role)
-                    if role == "user" and ctx.scope != "metadata":
+                    if role == "user" and ctx.scope != "metadata" and not is_subagent_fp:
                         msg_obj = obj.get("message") if isinstance(obj.get("message"), dict) else {}
                         sess.add_user_prompt(obj.get("content") or obj.get("text") or msg_obj.get("content"), scope=ctx.scope)
         if sess.started_at is None:
@@ -2614,8 +2912,9 @@ def collect_minimax(ctx: AdapterContext) -> AdapterResult:
     sessions_by_key: dict[str, SessionRecord] = {}
     files_scanned = 0
 
-    # Optional metadata lookup from v2 runtime-state.sqlite (workspace_dir & legacy migrations)
+    # Optional metadata lookup from v2 runtime-state.sqlite (workspace_dir, subagent/cron provenance & legacy migrations)
     v2_workspaces: dict[str, str] = {}
+    v2_automated_sids: set[str] = set()
     migrated_legacy_to_local: dict[str, str] = {}
     if v2_db_path.is_file():
         try:
@@ -2623,18 +2922,39 @@ def collect_minimax(ctx: AdapterContext) -> AdapterResult:
                 tables = sqlite_tables(conn)
                 if "local_runtime_sessions" in tables:
                     cols = sqlite_columns(conn, "local_runtime_sessions")
-                    if {"session_id", "workspace_dir"}.issubset(cols):
-                        has_proj_ws = "project_workspace_dir" in cols
-                        sel = (
-                            "SELECT session_id, workspace_dir, project_workspace_dir FROM local_runtime_sessions"
-                            if has_proj_ws
-                            else "SELECT session_id, workspace_dir, NULL FROM local_runtime_sessions"
-                        )
-                        for sid_raw, ws_dir, proj_ws in conn.execute(sel):
-                            if isinstance(sid_raw, str) and sid_raw:
-                                chosen = proj_ws if isinstance(proj_ws, str) and proj_ws.strip() else ws_dir
-                                if isinstance(chosen, str) and chosen.strip():
-                                    v2_workspaces[sid_raw] = chosen.strip()
+                    if "session_id" in cols:
+                        sel_cols = ["session_id"]
+                        for opt_col in (
+                            "workspace_dir",
+                            "project_workspace_dir",
+                            "parent_session_id",
+                            "origin_cron_id",
+                            "session_kind",
+                            "purpose_kind",
+                        ):
+                            if opt_col in cols:
+                                sel_cols.append(opt_col)
+                        for row in conn.execute(f"SELECT {', '.join(sel_cols)} FROM local_runtime_sessions"):
+                            rec = dict(zip(sel_cols, row))
+                            sid_raw = rec.get("session_id")
+                            if not isinstance(sid_raw, str) or not sid_raw:
+                                continue
+                            proj_ws = rec.get("project_workspace_dir")
+                            ws_dir = rec.get("workspace_dir")
+                            chosen = proj_ws if isinstance(proj_ws, str) and proj_ws.strip() else ws_dir
+                            if isinstance(chosen, str) and chosen.strip():
+                                v2_workspaces[sid_raw] = chosen.strip()
+                            parent_sid = rec.get("parent_session_id")
+                            cron_id = rec.get("origin_cron_id")
+                            s_kind = str(rec.get("session_kind") or "").strip().lower()
+                            p_kind = str(rec.get("purpose_kind") or "").strip().lower()
+                            if (
+                                (isinstance(parent_sid, str) and parent_sid.strip())
+                                or (isinstance(cron_id, str) and cron_id.strip())
+                                or s_kind in _NON_HUMAN_SESSION_KINDS
+                                or p_kind in _NON_HUMAN_SESSION_KINDS
+                            ):
+                                v2_automated_sids.add(sid_raw)
                 if "local_runtime_legacy_migrations" in tables:
                     cols = sqlite_columns(conn, "local_runtime_legacy_migrations")
                     if {"legacy_session_id", "local_session_id"}.issubset(cols):
@@ -2647,6 +2967,8 @@ def collect_minimax(ctx: AdapterContext) -> AdapterResult:
             pass
 
     def _apply_workspace(sess: SessionRecord, sid: str) -> None:
+        if sid in v2_automated_sids:
+            sess.mark_automated_session()
         ws = v2_workspaces.get(sid)
         if ws:
             if sess.project_hash is None:
@@ -3250,6 +3572,19 @@ def collect_dsh(ctx: AdapterContext) -> AdapterResult:
                         sid = obj.get("id")
                         if isinstance(sid, str) and sid.strip():
                             sess.session_key = sid.strip()
+                        s_origin = str(obj.get("origin") or "").strip().lower()
+                        s_preset = str(obj.get("agentPreset") or "").strip().lower()
+                        has_parent_sess = bool(
+                            obj.get("parentSession") or obj.get("parentSessionId") or obj.get("parentId")
+                        )
+                        if (
+                            has_parent_sess
+                            or _as_int(obj.get("delegationDepth")) > 0
+                            or obj.get("isSeeded") is True
+                            or s_preset in _DSH_AUTOMATED_PRESETS
+                            or (s_origin in _NON_HUMAN_SESSION_KINDS and not (s_origin == "subagent" and s_preset == "dot"))
+                        ):
+                            sess.mark_automated_session()
                         cwd = obj.get("cwd") or data.get("cwd")
                         if isinstance(cwd, str) and cwd.strip():
                             h = ctx.hasher.hash(cwd)
@@ -3281,8 +3616,16 @@ def collect_dsh(ctx: AdapterContext) -> AdapterResult:
                                 continue
                             seen_user_ids.add(uid)
                         sess.add_turn("user")
-                        if ctx.scope != "metadata":
-                            sess.add_user_prompt(data.get("content") or data.get("text"), scope=ctx.scope)
+                        if ctx.scope != "metadata" and not sess.is_automated_session:
+                            src = data.get("source")
+                            is_human_source = True
+                            if isinstance(src, dict):
+                                kind = str(src.get("kind") or "").strip().lower()
+                                rpc_id = str(src.get("rpcId") or "").strip().lower()
+                                if (kind and kind != "user") or rpc_id.startswith("req-run-"):
+                                    is_human_source = False
+                            if is_human_source:
+                                sess.add_user_prompt(data.get("content") or data.get("text"), scope=ctx.scope)
                         continue
 
                     if etype == "assistant/message":
@@ -4073,11 +4416,14 @@ def _tokenize_terms(scrubbed: str) -> list[str]:
 
 
 def _compute_prompt_insights(prompts: list[str]) -> dict[str, Any]:
-    """Compute aggregate-only prompt_insights from already-scrubbed prompts."""
-    n = len(prompts)
+    """Compute aggregate-only prompt_insights from already-scrubbed human prompts."""
+    human_prompts = [p for p in prompts if not _is_automated_user_prompt(p)]
+    automated_filtered = len(prompts) - len(human_prompts)
+    n = len(human_prompts)
     if n == 0:
         return {
             "prompts_analyzed": 0,
+            "automated_prompts_filtered": automated_filtered,
             "avg_chars": 0.0,
             "median_chars": 0.0,
             "max_chars": 0,
@@ -4090,18 +4436,18 @@ def _compute_prompt_insights(prompts: list[str]) -> dict[str, Any]:
             "top_openers": [],
         }
 
-    lengths = [len(p) for p in prompts]
+    lengths = [len(p) for p in human_prompts]
     sorted_lengths = sorted(lengths)
     p95_chars = sorted_lengths[min(n - 1, int(math.ceil(0.95 * n)) - 1)]
     long_pastes = sum(1 for ln in lengths if ln > LONG_PASTE_CHARS)
-    questions = sum(1 for p in prompts if "?" in p or "？" in p)
+    questions = sum(1 for p in human_prompts if "?" in p or "？" in p)
     cjk_prompts = 0
     latin_prompts = 0
     mixed_prompts = 0
     term_counts: Counter[str] = Counter()
     opener_counts: Counter[str] = Counter()
 
-    for p in prompts:
+    for p in human_prompts:
         no_ph = _PLACEHOLDER_RE.sub(" ", p)
         cjk_c = len(_CJK_CHAR_RE.findall(no_ph))
         lat_c = len(_LATIN_CHAR_RE.findall(no_ph))
@@ -4118,10 +4464,11 @@ def _compute_prompt_insights(prompts: list[str]) -> dict[str, Any]:
         else:
             latin_prompts += 1
 
-        term_counts.update(_tokenize_terms(p))
-        opener = _extract_opener(p)
-        if opener:
-            opener_counts[opener] += 1
+        if len(p) <= LONG_PASTE_CHARS:
+            term_counts.update(_tokenize_terms(p))
+            opener = _extract_opener(p)
+            if opener:
+                opener_counts[opener] += 1
 
     top_terms = [
         {"term": term, "count": cnt}
@@ -4134,6 +4481,7 @@ def _compute_prompt_insights(prompts: list[str]) -> dict[str, Any]:
 
     return {
         "prompts_analyzed": n,
+        "automated_prompts_filtered": automated_filtered,
         "avg_chars": round(sum(lengths) / n, 1),
         "median_chars": round(float(statistics.median(lengths)), 1),
         "max_chars": max(lengths),
@@ -4176,20 +4524,18 @@ def _build_session_highlights(
     for s in matched:
         if not s.user_prompts:
             continue
+        human_only = [p for p in s.user_prompts if not _is_automated_user_prompt(p) and not _is_unsafe_excerpt(p)]
+        if not human_only:
+            continue
+        non_paste = [p for p in human_only if not _is_paste_like_prompt(p)]
+        pool = non_paste or human_only
         chosen_snip = next(
-            (p for p in s.user_prompts if _PLACEHOLDER_RE.sub("", p).strip()),
-            s.user_prompts[0],
+            (p for p in pool if _PLACEHOLDER_RE.sub("", p).strip()),
+            pool[0],
         )
-        snip = re.sub(r"\s+", " ", chosen_snip).strip()
+        snip = _clip_snippet(chosen_snip, max_snippet_chars)
         if not snip:
             continue
-        if len(snip) > max_snippet_chars:
-            cut = snip[: max_snippet_chars - 3].rstrip()
-            if " " in cut and not _CJK_CHAR_RE.search(cut[-4:]):
-                sp = cut.rfind(" ")
-                if sp >= max(12, (max_snippet_chars * 4) // 9):
-                    cut = cut[:sp].rstrip()
-            snip = f"{cut}..."
 
         anchor = (s.started_at or s.ended_at).astimezone(local_tz)  # type: ignore[union-attr]
         m_str = anchor.strftime("%Y-%m")
@@ -4234,6 +4580,394 @@ def _build_session_highlights(
 
     selected.sort(key=lambda h: (h["month"], h["date"], h["harness"], h["topic_snippet"]))
     return selected
+
+
+def _stratified_pick(
+    by_month: Mapping[str, list[tuple[tuple[Any, ...], dict[str, Any]]]],
+    *,
+    limit: int,
+    seen_norms: set[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Round-robin stratified selection across months so every season of the year is represented."""
+    ordered_months = sorted(by_month.keys())
+    ranked: dict[str, list[dict[str, Any]]] = {}
+    for m_str in ordered_months:
+        items = sorted(by_month[m_str], key=lambda x: x[0])
+        ranked[m_str] = [entry for _, entry in items]
+
+    out: list[dict[str, Any]] = []
+    local_seen = seen_norms if seen_norms is not None else set()
+    cursors = {m_str: 0 for m_str in ordered_months}
+    while len(out) < limit:
+        progressed = False
+        for m_str in ordered_months:
+            arr = ranked[m_str]
+            while cursors[m_str] < len(arr):
+                cand = arr[cursors[m_str]]
+                cursors[m_str] += 1
+                norm = re.sub(r"\s+", "", cand.get("text", "")).lower()[:48]
+                if norm and norm in local_seen:
+                    continue
+                if norm:
+                    local_seen.add(norm)
+                out.append(cand)
+                progressed = True
+                break
+            if len(out) >= limit:
+                break
+        if not progressed:
+            break
+    out.sort(key=lambda item: (item.get("date", ""), item.get("harness", ""), item.get("text", "")))
+    return out
+
+
+def _build_letter_dossier(
+    matched: list[SessionRecord],
+    local_tz: tzinfo,
+    *,
+    disclosed_project_fn: Callable[[SessionRecord], str | None],
+    snippet_chars: int = LETTER_SNIPPET_CHARS,
+) -> dict[str, Any]:
+    """Build a privacy-scrubbed, human-voice dossier for Year-End Letters (scope == 'deep')."""
+    human_prompts_total = 0
+    automated_filtered = 0
+    clean_human_texts: list[str] = []
+
+    first_contact_cand: tuple[datetime, dict[str, Any]] | None = None
+    latest_moment_cand: tuple[datetime, dict[str, Any]] | None = None
+
+    pushbacks_by_month: dict[str, list[tuple[tuple[Any, ...], dict[str, Any]]]] = defaultdict(list)
+    glimpses_by_month: dict[str, list[tuple[tuple[Any, ...], dict[str, Any]]]] = defaultdict(list)
+    threads_by_month: dict[str, list[tuple[tuple[Any, ...], dict[str, Any]]]] = defaultdict(list)
+
+    for s in matched:
+        if not s.user_prompts:
+            continue
+        anchor_raw = s.started_at or s.ended_at
+        if anchor_raw is None:
+            continue
+        anchor = anchor_raw.astimezone(local_tz)
+        d_str = anchor.date().isoformat()
+        m_str = anchor.strftime("%Y-%m")
+        t_label = anchor.strftime("%H:%M")
+        wk = _WEEKDAY_NAMES[anchor.weekday()]
+        proj = disclosed_project_fn(s)
+
+        human_turns: list[tuple[int, str]] = []
+        for idx, p in enumerate(s.user_prompts):
+            if _is_automated_user_prompt(p):
+                automated_filtered += 1
+                continue
+            human_prompts_total += 1
+            human_turns.append((idx, p))
+
+        if not human_turns:
+            continue
+
+        # Earliest genuine human contact (even short openings like "你可以帮我做什么")
+        safe_human_turns = [(idx, p) for idx, p in human_turns if not _is_unsafe_excerpt(p)]
+        if not safe_human_turns:
+            continue
+        first_p = next((p for _, p in safe_human_turns if not _is_paste_like_prompt(p)), safe_human_turns[0][1])
+        first_entry: dict[str, Any] = {
+            "date": d_str,
+            "time_label": t_label,
+            "weekday": wk,
+            "harness": s.harness,
+            "text": _clip_snippet(first_p, snippet_chars),
+        }
+        if proj:
+            first_entry["project"] = proj
+        if first_contact_cand is None or anchor < first_contact_cand[0]:
+            first_contact_cand = (anchor, first_entry)
+
+        # Latest expressive human moment
+        expressive_turns = [
+            (idx, p)
+            for idx, p in human_turns
+            if not _is_paste_like_prompt(p) and not _is_trivial_prompt(p) and not _is_unsafe_excerpt(p)
+        ]
+        if expressive_turns:
+            last_p = expressive_turns[-1][1]
+            last_entry: dict[str, Any] = {
+                "date": d_str,
+                "time_label": t_label,
+                "weekday": wk,
+                "harness": s.harness,
+                "text": _clip_snippet(last_p, snippet_chars),
+            }
+            if proj:
+                last_entry["project"] = proj
+            if latest_moment_cand is None or anchor > latest_moment_cand[0]:
+                latest_moment_cand = (anchor, last_entry)
+
+        # Clean human prompts for catchphrases & signals
+        for idx, p in expressive_turns:
+            if len(p) <= 300:
+                clean_human_texts.append(p)
+            conv = _conversational_human_score(p)
+            clipped = _clip_snippet(p, snippet_chars)
+            base_item: dict[str, Any] = {
+                "date": d_str,
+                "month": m_str,
+                "harness": s.harness,
+                "turn_position": "open" if idx == 0 else "follow_up",
+                "text": clipped,
+            }
+            if proj:
+                base_item["project"] = proj
+
+            if _PUSHBACK_SIGNAL_RE.search(p):
+                # Prefer mid-session follow-up corrections/standards
+                rank = (0 if idx > 0 else 1, -conv, -min(len(p), 160), d_str, s.session_key)
+                pushbacks_by_month[m_str].append((rank, base_item))
+            if _GLIMPSE_SIGNAL_RE.search(p):
+                rank = (-conv, 0 if idx > 0 else 1, -min(len(p), 160), d_str, s.session_key)
+                glimpses_by_month[m_str].append((rank, base_item))
+
+        # Multi-turn human conversation threads (shows opening -> pushback/pivot -> verdict)
+        dedup_expr: list[tuple[int, str]] = []
+        seen_in_sess: set[str] = set()
+        for idx, p in expressive_turns:
+            norm = re.sub(r"\s+", "", p).lower()[:40]
+            if norm and norm not in seen_in_sess:
+                seen_in_sess.add(norm)
+                dedup_expr.append((idx, p))
+        if len(dedup_expr) >= 3:
+            first_t = dedup_expr[0]
+            last_t = dedup_expr[-1]
+            mid_pool = dedup_expr[1:-1]
+            # Pick up to 2 most interesting middle turns (preferring pushbacks/glimpses)
+            mid_scored = sorted(
+                mid_pool,
+                key=lambda pair: (
+                    -(2.0 if _PUSHBACK_SIGNAL_RE.search(pair[1]) else 0.0)
+                    - (1.5 if _GLIMPSE_SIGNAL_RE.search(pair[1]) else 0.0)
+                    - _conversational_human_score(pair[1]),
+                    pair[0],
+                ),
+            )[:2]
+            chosen_turns = sorted([first_t, *mid_scored, last_t], key=lambda pair: pair[0])
+            labels = ["open", "mid", "late", "close"]
+            excerpts = []
+            for pos_i, (_, txt) in enumerate(chosen_turns):
+                lbl = "open" if pos_i == 0 else ("close" if pos_i == len(chosen_turns) - 1 else labels[min(pos_i, 2)])
+                excerpts.append({"pos": lbl, "text": _clip_snippet(txt, LETTER_THREAD_TURN_CHARS)})
+            has_pushback = any(_PUSHBACK_SIGNAL_RE.search(t) for _, t in chosen_turns)
+            has_glimpse = any(_GLIMPSE_SIGNAL_RE.search(t) for _, t in chosen_turns)
+            avg_conv = sum(_conversational_human_score(t) for _, t in chosen_turns) / len(chosen_turns)
+            thread_item: dict[str, Any] = {
+                "date": d_str,
+                "month": m_str,
+                "harness": s.harness,
+                "human_turns_in_session": len(human_turns),
+                "excerpts": excerpts,
+            }
+            if proj:
+                thread_item["project"] = proj
+            thread_rank = (
+                -(2.5 if has_pushback else 0.0) - (2.0 if has_glimpse else 0.0) - avg_conv,
+                -min(len(dedup_expr), 12),
+                d_str,
+                s.session_key,
+            )
+            threads_by_month[m_str].append((thread_rank, thread_item))
+
+    used_norms: set[str] = set()
+    if first_contact_cand:
+        used_norms.add(re.sub(r"\s+", "", first_contact_cand[1]["text"]).lower()[:48])
+    if latest_moment_cand:
+        used_norms.add(re.sub(r"\s+", "", latest_moment_cand[1]["text"]).lower()[:48])
+
+    standards_out = _stratified_pick(pushbacks_by_month, limit=LETTER_MAX_STANDARDS, seen_norms=used_norms)
+    glimpses_out = _stratified_pick(glimpses_by_month, limit=LETTER_MAX_GLIMPSES, seen_norms=used_norms)
+
+    # Pick turning-point threads evenly spaced across the full year (always spanning early -> late months)
+    threads_out: list[dict[str, Any]] = []
+    ordered_t_months = sorted(threads_by_month.keys())
+    ranked_threads = {
+        m: [entry for _, entry in sorted(threads_by_month[m], key=lambda x: x[0])]
+        for m in ordered_t_months
+    }
+    if len(ordered_t_months) > LETTER_MAX_THREADS:
+        # Evenly sample month indices from 0 to len-1 inclusive so both earliest and latest months are covered
+        n_m = len(ordered_t_months)
+        sampled_indices = sorted(
+            {round(i * (n_m - 1) / (LETTER_MAX_THREADS - 1)) for i in range(LETTER_MAX_THREADS)}
+        )
+        sampled_months = [ordered_t_months[idx] for idx in sampled_indices]
+    else:
+        sampled_months = list(ordered_t_months)
+
+    t_cursors = {m: 0 for m in sampled_months}
+    while len(threads_out) < LETTER_MAX_THREADS:
+        progressed = False
+        for m in sampled_months:
+            if t_cursors[m] < len(ranked_threads[m]):
+                threads_out.append(ranked_threads[m][t_cursors[m]])
+                t_cursors[m] += 1
+                progressed = True
+                if len(threads_out) >= LETTER_MAX_THREADS:
+                    break
+        if not progressed:
+            break
+    threads_out.sort(key=lambda item: (item["date"], item["harness"]))
+
+    # Compute human-voice catchphrases strictly from concise human prompts
+    opener_counts: Counter[str] = Counter()
+    term_counts: Counter[str] = Counter()
+    for p in clean_human_texts:
+        op = _extract_opener(p)
+        if op and op not in _LETTER_NOISE_CJK_TERMS and op not in _LETTER_NOISE_LATIN_TERMS:
+            opener_counts[op] += 1
+        for tok in _tokenize_terms(p):
+            if tok not in _LETTER_NOISE_CJK_TERMS and tok not in _LETTER_NOISE_LATIN_TERMS:
+                term_counts[tok] += 1
+
+    return {
+        "human_prompts_total": human_prompts_total,
+        "automated_prompts_filtered": automated_filtered,
+        "first_contact": first_contact_cand[1] if first_contact_cand else None,
+        "latest_moment": latest_moment_cand[1] if latest_moment_cand else None,
+        "standards_and_pushbacks": standards_out,
+        "human_glimpses": glimpses_out,
+        "turning_point_threads": threads_out,
+        "human_catchphrases": {
+            "top_openers": [
+                {"opener": op, "count": cnt}
+                for op, cnt in sorted(opener_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:8]
+            ],
+            "top_terms": [
+                {"term": t, "count": cnt}
+                for t, cnt in sorted(term_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:12]
+            ],
+        },
+    }
+
+
+def _build_letter_profile(full_stats: dict[str, Any]) -> dict[str, Any]:
+    """Project full stats into a slim, human-first packet for Year-End Letters (zero BI-audit bloat)."""
+    meta = dict(full_stats["meta"])
+    meta.pop("sources_discovered", None)
+    meta["profile"] = "letter"
+    scope = meta["privacy_guarantees"]["scope"]
+
+    hl = full_stats["headline"]
+    nr = full_stats["narrative_receipts"]
+    ps = nr["period_span"]
+    hs = nr["harness_shifts"]
+    pl = nr["project_lifecycles"]
+    harnesses_bd = full_stats["harnesses"]["breakdown"]
+    fun = full_stats["fun_outliers"]
+
+    # Qualitative H1 vs H2 pace label instead of raw audit ratios
+    h1, h2 = ps.get("h1_sessions"), ps.get("h2_sessions")
+    pace_shift: str | None = None
+    if isinstance(h1, int) and isinstance(h2, int) and (h1 + h2) > 0:
+        if h1 == 0 and h2 > 0:
+            pace_shift = "second_half_surge"
+        elif h2 == 0 and h1 > 0:
+            pace_shift = "first_half_heavy"
+        elif h2 >= h1 * 3:
+            pace_shift = "much_busier_second_half"
+        elif h2 >= h1 * 1.5:
+            pace_shift = "busier_second_half"
+        elif h1 >= h2 * 3:
+            pace_shift = "much_busier_first_half"
+        elif h1 >= h2 * 1.5:
+            pace_shift = "busier_first_half"
+        else:
+            pace_shift = "steady_across_year"
+
+    main_companions = [
+        {"name": h["display_name"], "active_days": h["active_days"]}
+        for h in harnesses_bd[:4]
+    ]
+    companion_shifts = [
+        {
+            "name": d.get("display_name") or d["harness"],
+            "from_month": d["from_month"],
+            "to_month": d["to_month"],
+        }
+        for d in hs["dynasties"][:6]
+    ]
+    quiet_companions = [
+        {"name": h["display_name"], "last_date": h["last_date"]}
+        for h in hs["abandoned_harnesses"][:4]
+    ]
+
+    disclosed_projects = {
+        "longest_running": [
+            {"name": p["name"], "first_date": p["first_date"], "last_date": p["last_date"]}
+            for p in pl["named_longest_running"][:4]
+        ],
+        "paused_or_abandoned": [
+            {"name": p["name"], "first_date": p["first_date"], "last_date": p["last_date"]}
+            for p in pl["named_abandoned"][:4]
+        ],
+    }
+
+    letter_caveats: list[str] = []
+    if hl.get("shortest_sleep") or hl.get("nights_active_at_4am"):
+        letter_caveats.append(
+            "shortest_agent_quiet_gap and nights_active_at_4am reflect when all agents (including background runs) "
+            "were quiet/active, not proof the user stayed awake."
+        )
+    if scope == "metadata":
+        letter_caveats.append(
+            "scope is metadata-only: zero prompt text was collected; do not invent quotes or specific conversations."
+        )
+
+    letter_context: dict[str, Any] = {
+        "period_start": ps["first_active_date"],
+        "period_end": ps["last_active_date"],
+        "active_days": hl["active_days"],
+        "harnesses_used": hl["harnesses_used"],
+        "main_companions": [c["name"] for c in main_companions[:4]],
+        "disclosed_projects": disclosed_projects,
+        "rhythm": {
+            "h1_vs_h2_pace": pace_shift,
+            "peak_hour": (fun.get("busiest_hour_ever") or {}).get("hour"),
+            "nights_active_at_4am": hl["nights_active_at_4am"],
+            "shortest_agent_quiet_gap": hl["shortest_sleep"],
+        },
+        "caveats": letter_caveats,
+    }
+
+    # Include dynasty & abandoned lists only when prompt scenes are absent (metadata/prompts scope).
+    if scope != "deep":
+        letter_context["companion_shifts"] = companion_shifts
+        letter_context["quiet_companions"] = quiet_companions
+        letter_context["many_one_shot_experiments"] = bool(pl["one_session_graveyard"] >= 15)
+
+    # Under metadata-only scope, expose a few extra structural anchors so the letter still has concrete footing.
+    if scope == "metadata":
+        letter_context["metadata_anchors"] = {
+            "sessions": hl["sessions"],
+            "peak_day": hl["peak_day"],
+            "peak_concurrent_agents": hl["peak_concurrent_agents"],
+            "one_session_experiments": pl["one_session_graveyard"],
+            "abandoned_projects_count": pl["abandoned_count"],
+            "top_model_family": (hl["top_model_family"] or {}).get("family"),
+        }
+
+    out: dict[str, Any] = {
+        "meta": meta,
+        "letter_context": letter_context,
+    }
+    if scope == "deep":
+        out["letter_dossier"] = full_stats["letter_dossier"]
+    elif scope == "prompts" and full_stats.get("prompt_insights"):
+        pi = full_stats["prompt_insights"]
+        out["prompt_voice"] = {
+            "prompts_analyzed": pi["prompts_analyzed"],
+            "automated_prompts_filtered": pi["automated_prompts_filtered"],
+            "question_share_pct": pi["question_share_pct"],
+            "language_mix": pi["language_mix"],
+            "top_openers": pi["top_openers"][:8],
+            "top_terms": pi["top_terms"][:12],
+        }
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -5241,15 +5975,37 @@ def build_stats(
 
     prompt_insights_out: dict[str, Any] | None = None
     session_highlights_out: list[dict[str, Any]] | None = None
+    letter_dossier_out: dict[str, Any] | None = None
     if scope in ("prompts", "deep"):
-        all_scrubbed_prompts = [p for s in matched for p in s.user_prompts]
+        all_scrubbed_prompts = [p for s in matched if not s.is_automated_session for p in s.user_prompts]
         prompt_insights_out = _compute_prompt_insights(all_scrubbed_prompts)
     if scope == "deep":
+        human_sessions = [s for s in matched if not s.is_automated_session]
         session_highlights_out = _build_session_highlights(
-            matched,
+            human_sessions,
             local_tz,
             max_snippet_chars=highlight_chars,
             highlights_per_month=highlights_per_month,
+        )
+
+        def _disclosed_project_for_session(s: SessionRecord) -> str | None:
+            if projects_mode == "all":
+                if s.project_name:
+                    return s.project_name
+                if s.candidate_repo and s.candidate_repo.lower() in verified_public_repos:
+                    return verified_public_repos[s.candidate_repo.lower()]["repo"].split("/", 1)[-1]
+                return None
+            if projects_mode == "public-github":
+                if s.candidate_repo and s.candidate_repo.lower() in verified_public_repos:
+                    return verified_public_repos[s.candidate_repo.lower()]["repo"]
+                return None
+            return None
+
+        letter_dossier_out = _build_letter_dossier(
+            human_sessions,
+            local_tz,
+            disclosed_project_fn=_disclosed_project_for_session,
+            snippet_chars=max(highlight_chars, LETTER_SNIPPET_CHARS),
         )
 
     busiest_hour = max(hourly_out, key=lambda h: (h["sessions"], h["tokens_total"] or 0)) if total_sess_cnt else None
@@ -5509,6 +6265,7 @@ def build_stats(
         },
         "prompt_insights": prompt_insights_out,
         "session_highlights": session_highlights_out,
+        "letter_dossier": letter_dossier_out,
         "narrative_receipts": narrative_receipts,
         "fun_outliers": {
             "earliest_morning_session": (
@@ -5587,11 +6344,14 @@ def collect_all(
     projects_mode: str = "public-github",
     highlight_chars: int = MAX_SNIPPET_CHARS,
     highlights_per_month: int = HIGHLIGHTS_PER_MONTH,
+    profile: str = "full",
 ) -> dict[str, Any]:
     if scope not in VALID_SCOPES:
         raise ValueError(f"Invalid scope '{scope}': expected one of {VALID_SCOPES}")
     if projects_mode not in VALID_PROJECTS_MODES:
         raise ValueError(f"Invalid projects_mode '{projects_mode}': expected one of {VALID_PROJECTS_MODES}")
+    if profile not in VALID_PROFILES:
+        raise ValueError(f"Invalid profile '{profile}': expected one of {VALID_PROFILES}")
     _validate_highlight_options(highlight_chars, highlights_per_month)
     resolved_tz = local_tz or datetime.now().astimezone().tzinfo or timezone.utc
     ctx = AdapterContext(
@@ -5649,7 +6409,7 @@ def collect_all(
             }
         )
 
-    return build_stats(
+    stats = build_stats(
         all_sessions,
         sources_discovered,
         target_year=target_year,
@@ -5663,6 +6423,9 @@ def collect_all(
         highlight_chars=highlight_chars,
         highlights_per_month=highlights_per_month,
     )
+    if profile == "letter":
+        return _build_letter_profile(stats)
+    return stats
 
 
 def resolve_auto_year(today: date) -> int:
@@ -5760,6 +6523,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=HIGHLIGHTS_PER_MONTH,
         help=f"Max scrubbed --scope deep snippets per month ({MIN_HIGHLIGHTS_PER_MONTH}-{MAX_HIGHLIGHTS_PER_MONTH_LIMIT}, default: {HIGHLIGHTS_PER_MONTH})",
     )
+    parser.add_argument(
+        "--profile",
+        choices=VALID_PROFILES,
+        default="full",
+        help="Output profile: full (default, complete stats JSON for slide decks) or letter (slim human-first dossier for Year-End Letters, omitting BI audit tables)",
+    )
     return parser.parse_args(argv)
 
 
@@ -5787,6 +6556,7 @@ def main(argv: list[str] | None = None) -> int:
         projects_mode=args.projects,
         highlight_chars=args.highlight_chars,
         highlights_per_month=args.highlights_per_month,
+        profile=args.profile,
     )
     payload = json.dumps(stats, indent=2 if args.pretty else None, ensure_ascii=False)
 

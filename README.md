@@ -26,7 +26,7 @@ Read https://github.com/klarkxy/year-of-agents (SKILL.md), confirm my data priva
 
 Why run this through `year-of-agents` instead of pasting a generic prompt into a web chat? A web chatbot guesses from fuzzy memory, and a single coding agent has no idea what you built, abandoned, or switched to in the other 24 tools on your machine.
 
-Using [`skills/year-letter/SKILL.md`](skills/year-letter/SKILL.md) on top of the exact same `scripts/collect.py` collector, **every coding agent on your machine pools its scrubbed year-long ledger** — pre-computed `narrative_receipts` (abandoned project lifespans, harness/model dynasty betrayals, 1-session graveyards, H1-vs-H2 pace), 4 AM streaks, and optional scrubbed monthly topic snippets — to write a sincere, literary letter with real dates and receipts (zero raw code or secrets ever leave your machine). Delivers as pure prose by default, with an optional offline stationery card featuring a one-click **「机密涂黑 / 发朋友圈版」** redaction toggle.
+Using [`skills/year-letter/SKILL.md`](skills/year-letter/SKILL.md) on top of `scripts/collect.py --profile letter`, **every coding agent on your machine pools a privacy-scrubbed, human-voice dossier** (`letter_dossier`: first contact, mid-session standards & pushbacks, candid human glimpses, multi-turn turning points, and quiet cross-harness shifts — filtering out automated cron/subagent noise and omitting BI audit tables) to write a sincere, literary letter with zero raw code or secrets ever leaving your machine. Delivers as pure prose by default, with an optional offline stationery card featuring a one-click **「机密涂黑 / 发朋友圈版」** redaction toggle.
 
 ### 真诚联名信（Candid Joint Letter）
 
@@ -110,7 +110,7 @@ year-of-agents/
 ├── skills/                              # Modular sub-skills loaded on demand
 │   ├── creative-craft/SKILL.md          # Stage rules, 14 data pairings, 7 transitions, 36 visual worlds picked by creative_seed
 │   ├── viral-share/SKILL.md             # Share Hub: text packs, X intent, Reel Mode, posters, WeChat/mobile fallbacks
-│   ├── year-letter/SKILL.md             # Joint Year-End Letter mode (Candid & Reckoning/Roast) using narrative_receipts
+│   ├── year-letter/SKILL.md             # Joint Year-End Letter mode (Candid & Reckoning/Roast) using --profile letter dossier
 │   ├── harness-adapters/SKILL.md        # 25 harness paths, locked-SQLite/Zstd & token-dedup rules, safe key-only probing
 │   └── public-oss-privacy/SKILL.md      # Strict metadata boundary & fail-closed public GitHub OSS verification
 └── tests/
@@ -146,6 +146,7 @@ python3 /tmp/collect.py --year auto --output year-of-agents-stats.json --pretty
 | `--highlight-chars 30..240` | Max characters per scrubbed `--scope deep` topic snippet | `90` |
 | `--highlights-per-month 1..12` | Max scrubbed `--scope deep` topic snippets per month | `4` |
 | `--projects public-github\|none\|all` | Project exposure: verified public GitHub OSS only, all anonymous, or sanitized local leaf basenames | `public-github` |
+| `--profile full\|letter` | Output profile: `full` (complete stats JSON for slide decks) or `letter` (slim human-first dossier omitting BI audit tables) | `full` |
 | `--output`, `-o PATH` | Write JSON to `PATH` (`-` for stdout) | `-` |
 | `--pretty` | Pretty-print JSON with 2-space indent | Compact JSON |
 | `--offline` | Disable public GitHub verification (zero network calls) | `false` |

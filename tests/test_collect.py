@@ -2023,6 +2023,475 @@ class CollectTests(unittest.TestCase):
         self.assertIsNone(stats_empty["narrative_receipts"]["period_span"]["busiest_month"])
         self.assertIsNone(stats_empty["narrative_receipts"]["project_lifecycles"]["longest_running_span_days"])
 
+    def test_letter_profile_and_automated_prompt_filtering(self) -> None:
+        priv_dir = self.home / "PrivateWork" / "secret-diary-app"
+        priv_dir.mkdir(parents=True)
+
+        # Mix genuine human multi-turn conversations with harness/cron/subagent noise
+        _write_jsonl(
+            self.home / ".claude" / "projects" / "p-human" / "mar-story.jsonl",
+            [
+                {
+                    "type": "user",
+                    "sessionId": "mar-story",
+                    "timestamp": "2026-03-10T15:20:00Z",
+                    "cwd": str(priv_dir),
+                    "message": {
+                        "role": "user",
+                        "content": "<agent-context>sessionId: s1</agent-context>\n<USER_REQUEST>你可以帮我做什么？我想从零做一个互动小说编辑器</USER_REQUEST>",
+                    },
+                },
+                {
+                    "type": "user",
+                    "sessionId": "mar-story",
+                    "timestamp": "2026-03-10T15:25:00Z",
+                    "message": {
+                        "role": "user",
+                        "content": "[runaway guard] The immediately repeated tool action has now occurred 3 times.",
+                    },
+                },
+                {
+                    "type": "user",
+                    "sessionId": "mar-story",
+                    "timestamp": "2026-03-10T15:30:00Z",
+                    "message": {
+                        "role": "user",
+                        "content": "不对，这个排版太糙了，不要给我堆一堆指标卡片，要求克制有质感",
+                    },
+                },
+                {
+                    "type": "user",
+                    "sessionId": "mar-story",
+                    "timestamp": "2026-03-10T15:40:00Z",
+                    "message": {
+                        "role": "user",
+                        "content": "其实我今天有点累了，先留个干净的草稿明天再接着磨，sk-secret9999999",
+                    },
+                },
+                {
+                    "type": "assistant",
+                    "sessionId": "mar-story",
+                    "timestamp": "2026-03-10T15:41:00Z",
+                    "message": {"id": "m-1", "model": "claude-opus-4-6", "content": [{"type": "text", "text": "CANARY_SECRET_REPLY"}]},
+                },
+            ],
+        )
+        # Pure automated cron / subagent session that must be filtered out
+        _write_jsonl(
+            self.home / ".claude" / "projects" / "p-cron" / "dec-cron.jsonl",
+            [
+                {
+                    "type": "user",
+                    "sessionId": "dec-cron",
+                    "timestamp": "2026-12-20T03:00:00Z",
+                    "cwd": str(priv_dir),
+                    "message": {
+                        "role": "user",
+                        "content": "[System CronTask] 统一推进后台队列任务，用户要求尽量提高并发",
+                    },
+                },
+                {
+                    "type": "user",
+                    "sessionId": "dec-cron",
+                    "timestamp": "2026-12-20T03:05:00Z",
+                    "message": {
+                        "role": "user",
+                        "content": "Implement CLI help UX only in cmd/app. Scope: main.go and help.go. resultDelivery: runtime-managed.",
+                    },
+                },
+                {
+                    "type": "user",
+                    "sessionId": "dec-cron",
+                    "timestamp": "2026-12-20T03:10:00Z",
+                    "message": {"role": "user", "content": "time sampled checkpoint 123"},
+                },
+                {
+                    "type": "user",
+                    "sessionId": "dec-cron",
+                    "timestamp": "2026-12-20T03:12:00Z",
+                    "message": {
+                        "role": "user",
+                        "content": "<background-task-finished> Local background tasks have finished in this conversation. Use task_output with each task_id",
+                    },
+                },
+                {
+                    "type": "user",
+                    "sessionId": "dec-cron",
+                    "timestamp": "2026-12-20T03:15:00Z",
+                    "message": {
+                        "role": "user",
+                        "content": "Agent session-92f8d2b3-6107 sent a message: 请现在收敛已有证据返回",
+                    },
+                },
+                {
+                    "type": "user",
+                    "sessionId": "dec-cron",
+                    "timestamp": "2026-12-20T03:16:00Z",
+                    "message": {
+                        "role": "user",
+                        "content": "Briefly summarize the subagent results before closing unless further work is needed.",
+                    },
+                },
+            ],
+        )
+        # Explicit NSFW/gore creative prompt should be excluded from sampled dossier excerpts
+        _write_jsonl(
+            self.home / ".claude" / "projects" / "p-human" / "nov-nsfw.jsonl",
+            [
+                {
+                    "type": "user",
+                    "sessionId": "nov-nsfw",
+                    "timestamp": "2026-11-18T12:00:00Z",
+                    "message": {
+                        "role": "user",
+                        "content": "帮我找一点 R18G 秀色小说素材，不要太温和",
+                    },
+                }
+            ],
+        )
+        # Late-year genuine human session (with Cursor-style wrapper tags)
+        _write_jsonl(
+            self.home / ".claude" / "projects" / "p-human" / "dec-human.jsonl",
+            [
+                {
+                    "type": "user",
+                    "sessionId": "dec-human",
+                    "timestamp": "2026-12-22T10:15:00Z",
+                    "cwd": str(priv_dir),
+                    "message": {
+                        "role": "user",
+                        "content": "<timestamp>Tue Dec 22 2026</timestamp> <user_query>我觉得年底了该做点减法，把之前那些烂尾的小工具整理一下，别再开新坑了</user_query>",
+                    },
+                }
+            ],
+        )
+
+        # 1) Full profile: metadata & prompts scopes keep letter_dossier None
+        meta_full = self._run(year=2026, sources=["claude_code"], scope="metadata", projects_mode="none")
+        self.assertIsNone(meta_full["letter_dossier"])
+        prompts_full = self._run(year=2026, sources=["claude_code"], scope="prompts", projects_mode="none")
+        self.assertIsNone(prompts_full["letter_dossier"])
+        self.assertEqual(prompts_full["prompt_insights"]["prompts_analyzed"], 5)
+        # dec-cron is structurally dropped at the session level (resultDelivery: runtime-managed);
+        # only mar-story's [runaway guard] remains to be filtered at text level.
+        self.assertEqual(prompts_full["prompt_insights"]["automated_prompts_filtered"], 1)
+
+        # 2) Letter profile with deep scope & --projects none: omits BI audit tables, keeps rich scrubbed dossier
+        letter_out = self.home / "out" / "letter.json"
+        with mock.patch.object(collect.Path, "home", return_value=self.home):
+            rc = collect.main(
+                [
+                    "--year",
+                    "2026",
+                    "--sources",
+                    "claude_code",
+                    "--profile",
+                    "letter",
+                    "--scope",
+                    "deep",
+                    "--projects",
+                    "none",
+                    "--offline",
+                    "--output",
+                    str(letter_out),
+                ]
+            )
+        self.assertEqual(rc, 0)
+        ldata = json.loads(letter_out.read_text(encoding="utf-8"))
+        self.assertEqual(ldata["meta"]["profile"], "letter")
+        self.assertNotIn("sources_discovered", ldata["meta"])
+        for omitted in ("totals", "tools", "models", "temporal", "headline", "narrative_receipts"):
+            self.assertNotIn(omitted, ldata)
+
+        dossier = ldata["letter_dossier"]
+        self.assertEqual(dossier["human_prompts_total"], 5)
+        self.assertEqual(dossier["automated_prompts_filtered"], 1)
+        self.assertEqual(dossier["first_contact"]["date"], "2026-03-10")
+        self.assertIn("互动小说编辑器", dossier["first_contact"]["text"])
+        self.assertEqual(dossier["latest_moment"]["date"], "2026-12-22")
+        self.assertNotIn("<timestamp>", dossier["latest_moment"]["text"])
+        self.assertNotIn("<user_query>", dossier["latest_moment"]["text"])
+        self.assertTrue(any("太糙了" in s["text"] for s in dossier["standards_and_pushbacks"]))
+        self.assertTrue(any("有点累了" in g["text"] or "做点减法" in g["text"] for g in dossier["human_glimpses"]))
+        self.assertEqual(len(dossier["turning_point_threads"]), 1)
+        self.assertEqual(len(dossier["turning_point_threads"][0]["excerpts"]), 3)
+
+        serialized = json.dumps(ldata, ensure_ascii=False)
+        for forbidden in (
+            "System CronTask",
+            "runaway guard",
+            "time sampled",
+            "runtime-managed",
+            "Briefly summarize",
+            "R18G",
+            "秀色",
+            "sk-secret9999999",
+            "CANARY_SECRET_REPLY",
+            "secret-diary-app",
+            "PrivateWork",
+        ):
+            self.assertNotIn(forbidden, serialized)
+
+        # 3) Letter profile with metadata scope emits metadata_anchors and no letter_dossier
+        letter_meta = collect.collect_all(
+            target_year=2026,
+            sources=["claude_code"],
+            home=self.home,
+            env=self.env,
+            offline=True,
+            scope="metadata",
+            projects_mode="none",
+            profile="letter",
+        )
+        self.assertNotIn("letter_dossier", letter_meta)
+        self.assertIn("metadata_anchors", letter_meta["letter_context"])
+        self.assertEqual(letter_meta["letter_context"]["metadata_anchors"]["sessions"], 4)
+
+    def test_structural_human_vs_agent_provenance_across_harnesses(self) -> None:
+        # 1) Codex: interactive vscode human session vs subagent session vs headless exec session
+        _write_jsonl(
+            self.home / ".codex" / "sessions" / "2026" / "05" / "rollout-human.jsonl",
+            [
+                {
+                    "type": "session_meta",
+                    "timestamp": "2026-05-01T10:00:00Z",
+                    "payload": {"id": "cx-human", "cwd": "/work/real-app", "source": "vscode", "originator": "Codex Desktop"},
+                },
+                {
+                    "type": "response_item",
+                    "timestamp": "2026-05-01T10:01:00Z",
+                    "payload": {"type": "message", "role": "user", "content": "我想给这个播放器加个极简歌词模式"},
+                },
+            ],
+        )
+        _write_jsonl(
+            self.home / ".codex" / "sessions" / "2026" / "05" / "rollout-sub.jsonl",
+            [
+                {
+                    "type": "session_meta",
+                    "timestamp": "2026-05-01T10:02:00Z",
+                    "payload": {
+                        "id": "cx-sub",
+                        "cwd": "/work/real-app",
+                        "source": {"subagent": {"other": "guardian"}},
+                        "parent_thread_id": "cx-human",
+                        "originator": "Codex Desktop",
+                    },
+                },
+                {
+                    "type": "response_item",
+                    "timestamp": "2026-05-01T10:03:00Z",
+                    "payload": {"type": "message", "role": "user", "content": "CANARY_CODEX_SUBAGENT_PROMPT"},
+                },
+            ],
+        )
+        _write_jsonl(
+            self.home / ".codex" / "sessions" / "2026" / "05" / "rollout-exec.jsonl",
+            [
+                {
+                    "type": "session_meta",
+                    "timestamp": "2026-05-01T10:04:00Z",
+                    "payload": {"id": "cx-exec", "cwd": "/work/real-app", "source": "exec", "originator": "codex_exec"},
+                },
+                {
+                    "type": "response_item",
+                    "timestamp": "2026-05-01T10:05:00Z",
+                    "payload": {"type": "message", "role": "user", "content": "CANARY_CODEX_EXEC_PROMPT"},
+                },
+            ],
+        )
+
+        # 2) Claude Code: root human session vs subagents/ file vs E2E sandbox cwd
+        _write_jsonl(
+            self.home / ".claude" / "projects" / "p1" / "root.jsonl",
+            [
+                {
+                    "type": "user",
+                    "sessionId": "cc-root",
+                    "timestamp": "2026-06-01T10:00:00Z",
+                    "cwd": "/work/real-app",
+                    "message": {"role": "user", "content": "不要过度封装，先把核心流程写清楚"},
+                },
+            ],
+        )
+        _write_jsonl(
+            self.home / ".claude" / "projects" / "p1" / "cc-root" / "subagents" / "agent-1.jsonl",
+            [
+                {
+                    "type": "user",
+                    "sessionId": "cc-root",
+                    "timestamp": "2026-06-01T10:01:00Z",
+                    "cwd": "/work/real-app",
+                    "message": {"role": "user", "content": "CANARY_CLAUDE_SUBAGENT_FILE"},
+                },
+            ],
+        )
+        _write_jsonl(
+            self.home / ".claude" / "projects" / "p-e2e" / "e2e-run.jsonl",
+            [
+                {
+                    "type": "user",
+                    "sessionId": "cc-e2e",
+                    "timestamp": "2026-06-02T10:00:00Z",
+                    "cwd": "D:\\0 code\\dsh-editor\\e2e\\out\\live-xianxia\\workspace",
+                    "message": {"role": "user", "content": "CANARY_E2E_FIXTURE_NOVEL"},
+                },
+            ],
+        )
+
+        # 3) MiniMax v2: SQLite parent_session_id / session_kind='task' + raw <agent-context> parentSessionId
+        mm_db = self.home / ".minimax" / "v2" / "sqlite" / "runtime-state.sqlite"
+        mm_db.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(mm_db)
+        conn.execute(
+            "CREATE TABLE local_runtime_sessions ("
+            "session_id TEXT, workspace_dir TEXT, project_workspace_dir TEXT, "
+            "parent_session_id TEXT, origin_cron_id TEXT, session_kind TEXT, purpose_kind TEXT)"
+        )
+        conn.execute(
+            "INSERT INTO local_runtime_sessions VALUES (?, ?, ?, ?, ?, ?, ?)",
+            ("mvs_root", "/work/real-app", "/work/real-app", "", "", "conversation", ""),
+        )
+        conn.execute(
+            "INSERT INTO local_runtime_sessions VALUES (?, ?, ?, ?, ?, ?, ?)",
+            ("mvs_child", "/work/real-app", "/work/real-app", "mvs_root", "", "task", ""),
+        )
+        conn.commit()
+        conn.close()
+
+        mm_root_dir = self.home / ".minimax" / "v2" / "sessions" / "2026" / "07" / "01" / "01-00-00-000-session_root"
+        (mm_root_dir).mkdir(parents=True, exist_ok=True)
+        (mm_root_dir / "manifest.json").write_text(json.dumps({"sessionId": "mvs_root"}), encoding="utf-8")
+        _write_jsonl(
+            mm_root_dir / "messages.jsonl",
+            [
+                {
+                    "message_id": "m1",
+                    "message": {"role": "user", "timestamp": "2026-07-01T10:00:00Z", "content": "对不起，这个选项还是删掉吧"},
+                },
+                {
+                    "message_id": "m2",
+                    "message": {
+                        "role": "user",
+                        "timestamp": "2026-07-01T10:02:00Z",
+                        "content": "<background-task-finished>CANARY_MM_BG_NOTICE</background-task-finished>",
+                    },
+                },
+            ],
+        )
+        mm_child_dir = self.home / ".minimax" / "v2" / "sessions" / "2026" / "07" / "01" / "01-01-00-000-session_child"
+        (mm_child_dir).mkdir(parents=True, exist_ok=True)
+        (mm_child_dir / "manifest.json").write_text(json.dumps({"sessionId": "mvs_child"}), encoding="utf-8")
+        _write_jsonl(
+            mm_child_dir / "messages.jsonl",
+            [
+                {
+                    "message_id": "mc1",
+                    "message": {"role": "user", "timestamp": "2026-07-01T10:01:00Z", "content": "CANARY_MM_SQLITE_SUBAGENT"},
+                },
+            ],
+        )
+
+        # 4) OpenCode SQLite: root vs parent_id child session
+        oc_db = self.home / ".local" / "share" / "opencode" / "opencode.db"
+        oc_db.parent.mkdir(parents=True, exist_ok=True)
+        ocon = sqlite3.connect(oc_db)
+        ocon.execute("CREATE TABLE session (id TEXT, project_id TEXT, directory TEXT, parent_id TEXT, time_created INTEGER, time_updated INTEGER)")
+        ocon.execute("CREATE TABLE message (id TEXT, session_id TEXT, time_created INTEGER, data TEXT)")
+        ts_ms = int(datetime(2026, 8, 1, 10, 0, tzinfo=timezone.utc).timestamp() * 1000)
+        ocon.execute("INSERT INTO session VALUES ('oc-root', 'p1', '/work/real-app', NULL, ?, ?)", (ts_ms, ts_ms))
+        ocon.execute("INSERT INTO session VALUES ('oc-sub', 'p1', '/work/real-app', 'oc-root', ?, ?)", (ts_ms, ts_ms))
+        ocon.execute(
+            "INSERT INTO message VALUES ('om1', 'oc-root', ?, ?)",
+            (ts_ms, json.dumps({"id": "om1", "role": "user", "text": "帮我看看为什么这个动画卡顿"})),
+        )
+        ocon.execute(
+            "INSERT INTO message VALUES ('om2', 'oc-sub', ?, ?)",
+            (ts_ms, json.dumps({"id": "om2", "role": "user", "text": "CANARY_OPENCODE_SUBAGENT"})),
+        )
+        ocon.commit()
+        ocon.close()
+
+        # 5) Cursor: root transcript vs subagents/ transcript
+        _write_jsonl(
+            self.home / ".cursor" / "projects" / "p1" / "agent-transcripts" / "cur-root" / "transcript.jsonl",
+            [{"role": "user", "content": "这个页面还是太乱了，先做减法"}],
+        )
+        _write_jsonl(
+            self.home / ".cursor" / "projects" / "p1" / "agent-transcripts" / "subagents" / "sub-1.jsonl",
+            [{"role": "user", "content": "CANARY_CURSOR_SUBAGENT"}],
+        )
+
+        # 6) DSH: structural session origin/parentSession/delegationDepth/cordis/e2e + message source.kind
+        dsh_root = self.home / ".dsh" / "sessions" / "proj-a"
+        dsh_human_fp = dsh_root / "s-human" / "session.jsonl.zstd"
+        dsh_sub_fp = dsh_root / "s-sub" / "session.jsonl.zstd"
+        dsh_cordis_fp = dsh_root / "s-cordis" / "session.jsonl.zstd"
+        dsh_e2e_fp = dsh_root / "s-e2e" / "session.jsonl.zstd"
+        for fp in (dsh_human_fp, dsh_sub_fp, dsh_cordis_fp, dsh_e2e_fp):
+            fp.parent.mkdir(parents=True, exist_ok=True)
+            fp.write_bytes(b"placeholder")
+
+        dsh_map = {
+            dsh_human_fp: [
+                {"type": "session", "id": "dsh-human", "createdAt": ts_ms, "cwd": "/work/real-app", "delegationDepth": 0, "agentPreset": "standard"},
+                {"type": "user/message", "time": ts_ms, "data": {"id": "u1", "source": {"kind": "user", "rpcId": "uuid-1"}, "content": "我觉得这里的交互可以更干脆一点"}},
+                {"type": "user/message", "time": ts_ms, "data": {"id": "u2", "source": {"kind": "agent-message", "form": "relay", "senderSessionId": "s-sub"}, "content": "CANARY_DSH_AGENT_RELAY"}},
+                {"type": "user/message", "time": ts_ms, "data": {"id": "u3", "source": {"kind": "plugin:@klarkxy/dsh-mood", "form": "snapshot"}, "content": "CANARY_DSH_PLUGIN_SNAPSHOT"}},
+                {"type": "user/message", "time": ts_ms, "data": {"id": "u4", "source": {"kind": "user", "rpcId": "req-run-99-initial"}, "content": "CANARY_DSH_RPC_WORKORDER"}},
+            ],
+            dsh_sub_fp: [
+                {"type": "session", "id": "dsh-sub", "createdAt": ts_ms, "cwd": "/work/real-app", "origin": "subagent", "parentSession": "dsh-human", "delegationDepth": 1, "agentPreset": "standard"},
+                {"type": "user/message", "time": ts_ms, "data": {"id": "su1", "source": {"kind": "user"}, "content": "CANARY_DSH_SUBAGENT_SESSION"}},
+            ],
+            dsh_cordis_fp: [
+                {"type": "session", "id": "dsh-cordis", "createdAt": ts_ms, "cwd": "/work/real-app", "delegationDepth": 0, "agentPreset": "cordis"},
+                {"type": "user/message", "time": ts_ms, "data": {"id": "cu1", "source": {"kind": "user"}, "content": "CANARY_DSH_CORDIS_PRESET"}},
+            ],
+            dsh_e2e_fp: [
+                {"type": "session", "id": "dsh-e2e", "createdAt": ts_ms, "cwd": "D:\\0 code\\dsh-editor\\e2e\\out\\live-xianxia\\workspace", "delegationDepth": 0, "agentPreset": "standard"},
+                {"type": "user/message", "time": ts_ms, "data": {"id": "eu1", "source": {"kind": "user"}, "content": "CANARY_DSH_E2E_XIANXIA"}},
+            ],
+        }
+
+        with mock.patch.object(collect, "_decompress_zstd_lines", side_effect=lambda p: dsh_map.get(p)):
+            with mock.patch.object(collect.shutil, "which", return_value="/usr/bin/zstd"):
+                stats = self._run(
+                    year=2026,
+                    sources=["codex", "claude_code", "minimax", "opencode", "cursor", "dsh"],
+                    scope="deep",
+                    projects_mode="none",
+                )
+
+        # Telemetry still counts all sessions (including subagent/exec/e2e/cordis runs)
+        self.assertGreaterEqual(stats["totals"]["sessions"], 13)
+        # Prompts & letter_dossier must ONLY contain pure human prompts (6 total across the 6 root sessions)
+        self.assertEqual(stats["prompt_insights"]["prompts_analyzed"], 6)
+        dossier_json = json.dumps(stats["letter_dossier"], ensure_ascii=False)
+        highlights_json = json.dumps(stats["session_highlights"], ensure_ascii=False)
+        combined = dossier_json + highlights_json
+        for canary in (
+            "CANARY_CODEX_SUBAGENT_PROMPT",
+            "CANARY_CODEX_EXEC_PROMPT",
+            "CANARY_CLAUDE_SUBAGENT_FILE",
+            "CANARY_E2E_FIXTURE_NOVEL",
+            "CANARY_MM_BG_NOTICE",
+            "CANARY_MM_SQLITE_SUBAGENT",
+            "CANARY_OPENCODE_SUBAGENT",
+            "CANARY_CURSOR_SUBAGENT",
+            "CANARY_DSH_AGENT_RELAY",
+            "CANARY_DSH_PLUGIN_SNAPSHOT",
+            "CANARY_DSH_RPC_WORKORDER",
+            "CANARY_DSH_SUBAGENT_SESSION",
+            "CANARY_DSH_CORDIS_PRESET",
+            "CANARY_DSH_E2E_XIANXIA",
+        ):
+            self.assertNotIn(canary, combined)
+        self.assertIn("极简歌词模式", combined)
+        self.assertIn("不要过度封装", combined)
+        self.assertIn("这个选项还是删掉吧", combined)
+        self.assertIn("交互可以更干脆一点", combined)
+
 
 if __name__ == "__main__":
     unittest.main()
